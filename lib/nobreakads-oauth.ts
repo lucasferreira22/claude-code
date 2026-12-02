@@ -17,7 +17,18 @@ export const CALLBACK_PATH = "/api/nobreakads/callback";
 const TIMEOUT_MS = 15_000;
 
 export function mcpUrl(): string {
-  return process.env.NOBREAKADS_MCP_URL?.trim() || URL_MCP_PADRAO;
+  return (
+    process.env.NOBREAKADS_RESOURCE?.trim() ||
+    process.env.NOBREAKADS_MCP_URL?.trim() ||
+    URL_MCP_PADRAO
+  );
+}
+
+// Permissões pedidas no login. O NoBreakAds orienta começar só com leitura
+// (mcp:read); cadastrar/pausar clientes exige o escopo de escrita — configure
+// NOBREAKADS_SCOPE (ex.: "mcp:read mcp:write") e clique em Reconectar.
+function escopoPedido(): string {
+  return process.env.NOBREAKADS_SCOPE?.trim() || "mcp:read";
 }
 
 export type Metadados = {
@@ -102,10 +113,15 @@ export async function descobrir(): Promise<Metadados> {
     if (as?.authorization_endpoint && as?.token_endpoint) break;
     as = null;
   }
-  if (!as)
-    throw new Error(
-      "Não encontrei o servidor de login do NoBreakAds (metadados OAuth). Fale com o suporte deles."
-    );
+  if (!as) {
+    // Endpoints documentados pelo NoBreakAds, caso os metadados não respondam.
+    const b = mcp.replace(/\/$/, "");
+    as = {
+      authorization_endpoint: `${b}/oauth/authorize`,
+      token_endpoint: `${b}/oauth/token`,
+      registration_endpoint: `${b}/oauth/register`,
+    };
+  }
 
   const scopes =
     (prm?.scopes_supported as string[] | undefined) ??
@@ -157,12 +173,11 @@ async function garantirCliente(
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({
-      client_name: "CRM Focus Digital",
+      client_name: "CRM Focus",
       redirect_uris: [redirectUri],
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "none",
-      ...(meta.scopes ? { scope: meta.scopes.join(" ") } : {}),
     }),
     cache: "no-store",
     signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -199,8 +214,8 @@ export async function iniciarConexao(redirectUri: string) {
     update: dados,
   });
 
-  const state = b64url(randomBytes(24));
-  const verifier = b64url(randomBytes(48));
+  const state = b64url(randomBytes(32));
+  const verifier = b64url(randomBytes(32));
   const challenge = b64url(createHash("sha256").update(verifier).digest());
 
   const url = new URL(meta.authorization_endpoint);
@@ -211,7 +226,7 @@ export async function iniciarConexao(redirectUri: string) {
   url.searchParams.set("code_challenge", challenge);
   url.searchParams.set("code_challenge_method", "S256");
   url.searchParams.set("resource", meta.resource);
-  if (meta.scopes) url.searchParams.set("scope", meta.scopes.join(" "));
+  url.searchParams.set("scope", escopoPedido());
 
   return { url: url.toString(), state, verifier };
 }
@@ -220,6 +235,7 @@ type RespostaToken = {
   access_token?: string;
   refresh_token?: string;
   expires_in?: number;
+  scope?: string;
   error?: string;
   error_description?: string;
 };
@@ -268,10 +284,23 @@ async function chamarToken(
   return j;
 }
 
-async function salvarTokens(t: RespostaToken, extra: Prisma.IntegracaoUpdateInput = {}) {
-  await prisma.integracao.update({
+async function salvarTokens(
+  t: RespostaToken,
+  extra: Prisma.IntegracaoUpdateInput = {},
+  db: Prisma.TransactionClient = prisma
+) {
+  const atual = await db.integracao.findUnique({
+    where: { id: ID },
+    select: { metadados: true },
+  });
+  const metadados = {
+    ...((atual?.metadados as Record<string, unknown> | null) ?? {}),
+    ...(t.scope ? { escopo_concedido: t.scope } : {}),
+  } as Prisma.InputJsonValue;
+  await db.integracao.update({
     where: { id: ID },
     data: {
+      metadados,
       accessToken: cifrar(t.access_token!),
       // Alguns servidores giram o refresh token; outros mantêm o anterior.
       ...(t.refresh_token ? { refreshToken: cifrar(t.refresh_token) } : {}),
@@ -315,22 +344,45 @@ export async function obterAccessToken(forcarRenovacao = false): Promise<string 
   if (!l.refreshToken || !l.metadados || !l.clientId)
     return forcarRenovacao ? null : decifrar(l.accessToken);
 
-  try {
-    const t = await chamarToken(
-      l.metadados as unknown as Metadados,
-      l.clientId,
-      l.clientSecret ? decifrar(l.clientSecret) : null,
-      { grant_type: "refresh_token", refresh_token: decifrar(l.refreshToken) }
-    );
-    await salvarTokens(t);
-    return t.access_token!;
-  } catch (e) {
-    // Outra requisição pode ter renovado ao mesmo tempo (refresh girado).
-    const depois = await linha();
-    if (depois?.accessToken && depois.atualizadoEm > l.atualizadoEm)
-      return decifrar(depois.accessToken);
-    throw e;
-  }
+  return renovar(forcarRenovacao ? l.accessToken : null);
+}
+
+// Renova com o refresh token, serializado entre instâncias da Vercel por um
+// lock do Postgres: quem chega depois reaproveita o par já renovado em vez de
+// gastar o refresh token (que gira a cada uso). Troca os dois tokens juntos.
+async function renovar(tokenRecusado: string | null): Promise<string> {
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('integracao:nobreakads'))`;
+      const l = await tx.integracao.findUnique({ where: { id: ID } });
+      if (!l?.accessToken || !l.refreshToken || !l.metadados || !l.clientId)
+        throw new Error("NoBreakAds não conectado (Integrações → Conectar)");
+
+      // Outra instância renovou enquanto esperávamos o lock.
+      const jaRenovado =
+        tokenRecusado !== null
+          ? l.accessToken !== tokenRecusado
+          : !!l.expiraEm && l.expiraEm.getTime() - Date.now() > 60_000;
+      if (jaRenovado) return decifrar(l.accessToken);
+
+      const t = await chamarToken(
+        l.metadados as unknown as Metadados,
+        l.clientId,
+        l.clientSecret ? decifrar(l.clientSecret) : null,
+        { grant_type: "refresh_token", refresh_token: decifrar(l.refreshToken) }
+      );
+      await salvarTokens(t, {}, tx);
+      return t.access_token!;
+    },
+    { timeout: 30_000, maxWait: 30_000 }
+  );
+}
+
+// Teste de aceite: força uma renovação agora (sem novo login).
+export async function renovarAgora(): Promise<void> {
+  const l = await linha();
+  if (!l?.accessToken) throw new Error("NoBreakAds não conectado");
+  await renovar(l.accessToken);
 }
 
 export async function nobreakadsConectado(): Promise<boolean> {
@@ -345,13 +397,21 @@ export async function nobreakadsConectado(): Promise<boolean> {
 
 export async function statusConexao() {
   if (process.env.NOBREAKADS_TOKEN?.trim())
-    return { conectado: true, via: "token" as const, conectadoEm: null, expiraEm: null };
+    return {
+      conectado: true,
+      via: "token" as const,
+      conectadoEm: null,
+      expiraEm: null,
+      escopo: null,
+    };
   const l = await linha().catch(() => null);
+  const meta = (l?.metadados as Record<string, unknown> | null) ?? {};
   return {
     conectado: Boolean(l?.accessToken),
     via: "oauth" as const,
     conectadoEm: l?.conectadoEm ?? null,
     expiraEm: l?.expiraEm ?? null,
+    escopo: (meta.escopo_concedido as string | undefined) ?? null,
   };
 }
 

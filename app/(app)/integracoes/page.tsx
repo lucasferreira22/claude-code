@@ -57,6 +57,7 @@ export default async function IntegracoesPage({
               <p className="mt-1 text-xs text-text-muted">
                 Conectado em {formatDateTime(status.conectadoEm)}. O acesso é
                 renovado automaticamente.
+                {status.escopo && <> Permissões: {status.escopo}.</>}
               </p>
             )}
           </div>

@@ -172,13 +172,17 @@ async function abrirSessao(): Promise<SessaoMcp> {
   }
 }
 
-// Teste da conexão (botão em Integrações): lista 1 cliente.
-export async function testarConexaoNb(): Promise<number> {
+export type VisaoAgencia = {
+  totalClients?: number;
+  activeAutomations?: number;
+  successRate?: number;
+  automationsExecuted?: { last7Days?: number; last30Days?: number };
+};
+
+// Teste da conexão (botão em Integrações): visão geral da agência.
+export async function testarConexaoNb(): Promise<VisaoAgencia> {
   const s = await abrirSessao();
-  const r = await s.chamar<{ meta?: { total?: number } }>("list_clients", {
-    limit: 1,
-  });
-  return r?.meta?.total ?? 0;
+  return (await s.chamar<VisaoAgencia>("get_agency_overview", {})) ?? {};
 }
 
 // ---------------------------------------------------------------------------
