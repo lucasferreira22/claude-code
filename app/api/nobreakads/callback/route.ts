@@ -15,17 +15,24 @@ export async function GET(req: NextRequest) {
     return res;
   };
 
+  const p = req.nextUrl.searchParams;
+  // Sem code nem error: não é uma volta de login (ex.: teste de publicação).
+  if (!p.get("code") && !p.get("error"))
+    return new NextResponse("Autorização ausente", {
+      status: 400,
+      headers: { "content-type": "text/plain; charset=utf-8" },
+    });
+
   const session = await auth();
   if (!session?.user?.id) return NextResponse.redirect(new URL("/login", req.url));
 
-  const p = req.nextUrl.searchParams;
   const erro = p.get("error");
   if (erro)
     return voltar(
       `erro=${encodeURIComponent(p.get("error_description") ?? erro)}`
     );
 
-  let salvo: { state?: string; verifier?: string } = {};
+  let salvo: { state?: string; verifier?: string; userId?: string; exp?: number } = {};
   try {
     const c = req.cookies.get(COOKIE_OAUTH)?.value;
     if (c) salvo = JSON.parse(decifrar(c));
@@ -33,7 +40,15 @@ export async function GET(req: NextRequest) {
     salvo = {};
   }
   const code = p.get("code");
-  if (!code || !salvo.state || !salvo.verifier || p.get("state") !== salvo.state)
+  if (
+    !code ||
+    !salvo.state ||
+    !salvo.verifier ||
+    p.get("state") !== salvo.state ||
+    salvo.userId !== session.user.id ||
+    !salvo.exp ||
+    salvo.exp < Date.now()
+  )
     return voltar(
       `erro=${encodeURIComponent("Login expirado ou inválido. Tente conectar de novo.")}`
     );

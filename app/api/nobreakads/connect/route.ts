@@ -16,7 +16,14 @@ export async function GET(req: NextRequest) {
       redirectUriDe(req.nextUrl.origin)
     );
     const res = NextResponse.redirect(url);
-    res.cookies.set(COOKIE_OAUTH, cifrar(JSON.stringify({ state, verifier })), {
+    res.cookies.set(COOKIE_OAUTH, cifrar(
+        JSON.stringify({
+          state,
+          verifier,
+          userId: session.user.id,
+          exp: Date.now() + 10 * 60_000,
+        })
+      ), {
       httpOnly: true,
       secure: req.nextUrl.protocol === "https:",
       sameSite: "lax",
