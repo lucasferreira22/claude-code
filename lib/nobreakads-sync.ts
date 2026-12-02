@@ -10,7 +10,7 @@ import {
   buscarClientesNb,
   criarClienteNb,
   definirAtivoNb,
-  nobreakadsConfigurado,
+  nobreakadsConectado,
 } from "@/lib/nobreakads";
 
 export type ResultadoSync = { ok: boolean; mensagem: string } | null;
@@ -81,7 +81,7 @@ async function resolverVinculo(
 
 // Cadastro: chamado ao criar um cliente (e pelo botão "Vincular" no detalhe).
 export async function sincronizarCadastro(clientId: string): Promise<ResultadoSync> {
-  if (!nobreakadsConfigurado()) return null;
+  if (!(await nobreakadsConectado())) return null;
   const c = await prisma.client.findUnique({
     where: { id: clientId },
     select: { categoria: true },
@@ -110,7 +110,7 @@ export async function sincronizarEtapa(
   etapaAnteriorId: string | null,
   etapaNovaId: string | null
 ): Promise<ResultadoSync> {
-  if (!nobreakadsConfigurado()) return null;
+  if (!(await nobreakadsConectado())) return null;
   if (etapaAnteriorId === etapaNovaId) return null;
 
   const [c, etapas] = await Promise.all([
