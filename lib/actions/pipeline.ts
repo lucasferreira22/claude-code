@@ -65,6 +65,19 @@ export async function setStageAtivo(id: string, contaComoAtivo: boolean) {
   revalidar();
 }
 
+// Marca/desmarca a etapa como "pausa no NoBreakAds": clientes recorrentes que
+// entram nela são desativados lá (e reativados ao sair para etapa ativa).
+export async function setStagePausaNobreak(id: string, pausaNobreakAds: boolean) {
+  const session = await auth();
+  if (!session?.user) return;
+
+  await prisma.pipelineStage.update({
+    where: { id },
+    data: { pausaNobreakAds },
+  });
+  revalidar();
+}
+
 // Move a etapa uma posição para a esquerda (-1) ou direita (+1), trocando a
 // ordem com a vizinha.
 export async function moveStage(id: string, dir: -1 | 1) {

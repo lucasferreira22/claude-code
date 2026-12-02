@@ -8,6 +8,7 @@ import {
   renameStage,
   setStageCor,
   setStageAtivo,
+  setStagePausaNobreak,
   moveStage,
   deleteStage,
 } from "@/lib/actions/pipeline";
@@ -296,6 +297,20 @@ function StageHeader({
               }
             />
             Conta como cliente ativo (entra no faturamento)
+          </label>
+
+          {/* Pausa no NoBreakAds */}
+          <label className="flex items-center gap-2 text-sm text-text-secondary">
+            <input
+              type="checkbox"
+              defaultChecked={stage.pausaNobreakAds}
+              onChange={(e) =>
+                startTransition(() =>
+                  setStagePausaNobreak(stage.id, e.target.checked)
+                )
+              }
+            />
+            Desativa o cliente no NoBreakAds (só recorrentes)
           </label>
 
           {/* Mover / excluir */}

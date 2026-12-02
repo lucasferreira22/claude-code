@@ -19,7 +19,7 @@ export default async function ComercialPage() {
     }),
     prisma.pipelineStage.findMany({
       orderBy: { ordem: "asc" },
-      select: { id: true, nome: true, cor: true, ordem: true, contaComoAtivo: true },
+      select: { id: true, nome: true, cor: true, ordem: true, contaComoAtivo: true, pausaNobreakAds: true },
     }),
   ]);
 
