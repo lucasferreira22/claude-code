@@ -332,3 +332,24 @@ model ClientNote {
   @@index([clientId])
   @@map("client_notes")
 }
+
+// Conexões OAuth com serviços externos (ex.: NoBreakAds). Uma linha por
+// serviço. Tokens e segredo do cliente ficam criptografados (AES-256-GCM com
+// chave derivada do AUTH_SECRET) — nunca em texto puro no banco.
+model Integracao {
+  id             String    @id // ex.: "nobreakads"
+  // Endpoints descobertos (authorization/token/registration, resource, scopes)
+  metadados      Json?
+  clientId       String?
+  clientSecret   String?   // criptografado
+  redirectUri    String?
+  accessToken    String?   // criptografado
+  refreshToken   String?   // criptografado
+  expiraEm       DateTime?
+  conectadoEm    DateTime?
+  conectadoPorId String?
+  criadoEm       DateTime  @default(now())
+  atualizadoEm   DateTime  @updatedAt
+
+  @@map("integracoes")
+}

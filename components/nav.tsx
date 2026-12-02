@@ -23,6 +23,9 @@ const ICONS: Record<string, React.ReactNode> = {
   "/servicos": (
     <path d="M14 6h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4M9 6V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1" />
   ),
+  "/integracoes": (
+    <path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0V7ZM12 16v5" />
+  ),
   "/agencias": (
     <path d="M4 20V6a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v14M14 20v-9a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v9M3 20h18M7 8h3M7 12h3M7 16h3" />
   ),
@@ -36,6 +39,7 @@ const links = [
   { href: "/financeiro", label: "Financeiro" },
   { href: "/servicos", label: "Serviços" },
   { href: "/agencias", label: "Agências Parceiras" },
+  { href: "/integracoes", label: "Integrações" },
 ];
 
 export function Nav() {

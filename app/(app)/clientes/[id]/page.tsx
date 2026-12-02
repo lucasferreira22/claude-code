@@ -6,7 +6,7 @@ import { waLink } from "@/lib/whatsapp";
 import { getDemandasDoCliente } from "@/lib/todoist";
 import { MetaMetrics } from "@/components/meta-metrics";
 import type { MetaPeriodo } from "@/lib/meta";
-import { nobreakadsConfigurado } from "@/lib/nobreakads";
+import { nobreakadsConectado } from "@/lib/nobreakads-oauth";
 import { vincularNobreakAds } from "@/lib/actions/nobreakads";
 import { NoteForm } from "@/components/note-form";
 import { DeleteButton } from "@/components/delete-button";
@@ -68,6 +68,8 @@ export default async function ClienteDetailPage({
   ]);
 
   if (!client) notFound();
+
+  const nbConectado = await nobreakadsConectado();
 
   // Demandas pendentes do cliente no Todoist (null = integração off/erro).
   const demandas = await getDemandasDoCliente(client.nomeRazaoSocial);
@@ -266,7 +268,7 @@ export default async function ClienteDetailPage({
           )}
 
           {/* Vínculo com o NoBreakAds (só recorrentes) */}
-          {nobreakadsConfigurado() && client.categoria === "RECORRENTE" && (
+          {nbConectado && client.categoria === "RECORRENTE" && (
             <section className="card flex flex-wrap items-center justify-between gap-3 p-4">
               <div className="text-sm">
                 <span className="font-semibold text-text-primary">NoBreakAds</span>{" "}

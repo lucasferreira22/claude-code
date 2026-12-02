@@ -1,0 +1,33 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { auth } from "@/auth";
+import { iniciarConexao } from "@/lib/nobreakads-oauth";
+import { COOKIE_OAUTH, redirectUriDe } from "@/lib/nobreakads-redirect";
+import { cifrar } from "@/lib/cripto";
+
+export const dynamic = "force-dynamic";
+
+// Botão "Conectar à NoBreakAds": manda para o login deles (OAuth + PKCE).
+export async function GET(req: NextRequest) {
+  const session = await auth();
+  if (!session?.user) return NextResponse.redirect(new URL("/login", req.url));
+
+  try {
+    const { url, state, verifier } = await iniciarConexao(
+      redirectUriDe(req.nextUrl.origin)
+    );
+    const res = NextResponse.redirect(url);
+    res.cookies.set(COOKIE_OAUTH, cifrar(JSON.stringify({ state, verifier })), {
+      httpOnly: true,
+      secure: req.nextUrl.protocol === "https:",
+      sameSite: "lax",
+      path: "/api/nobreakads",
+      maxAge: 600,
+    });
+    return res;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return NextResponse.redirect(
+      new URL(`/integracoes?erro=${encodeURIComponent(msg)}`, req.url)
+    );
+  }
+}

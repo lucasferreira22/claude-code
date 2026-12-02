@@ -3,16 +3,17 @@
 // HTTP": initialize → (Mcp-Session-Id) → notifications/initialized →
 // tools/call. A resposta pode vir como JSON ou como SSE (linhas "data:").
 //
-// Credencial em NOBREAKADS_TOKEN (variável de ambiente secreta, só na Vercel).
+// Acesso: conexão OAuth feita no botão "Conectar à NoBreakAds" (tokens
+// criptografados no banco, renovados sozinhos) — ver lib/nobreakads-oauth.ts.
 // NOBREAKADS_MCP_URL é opcional (padrão: endpoint oficial).
+import { mcpUrl, nobreakadsConectado, obterAccessToken } from "@/lib/nobreakads-oauth";
 
-const URL_PADRAO = "https://mcp.nobreakads.com/api/mcp";
+export { nobreakadsConectado };
+
 const PROTOCOLO = "2025-06-18";
 const TIMEOUT_MS = 15_000;
 
-export function nobreakadsConfigurado(): boolean {
-  return Boolean(process.env.NOBREAKADS_TOKEN?.trim());
-}
+class NaoAutorizado extends Error {}
 
 type JsonRpcResposta = {
   id?: number | string | null;
@@ -79,10 +80,14 @@ class SessaoMcp {
     if (sid) this.sessionId = sid;
 
     const texto = await res.text();
+    if (res.status === 401)
+      throw new NaoAutorizado(
+        "NoBreakAds HTTP 401: acesso expirado ou revogado — reconecte em Integrações"
+      );
     if (!res.ok) {
       const motivo =
-        res.status === 401 || res.status === 403
-          ? "credencial recusada (verifique NOBREAKADS_TOKEN)"
+        res.status === 403
+          ? "sem permissão para esta ação (confira as permissões dadas na conexão)"
           : texto.slice(0, 200) || res.statusText;
       throw new Error(`NoBreakAds HTTP ${res.status}: ${motivo}`);
     }
@@ -150,12 +155,30 @@ class SessaoMcp {
 }
 
 async function abrirSessao(): Promise<SessaoMcp> {
-  const token = process.env.NOBREAKADS_TOKEN?.trim();
-  if (!token) throw new Error("NoBreakAds não configurado (NOBREAKADS_TOKEN)");
-  const url = process.env.NOBREAKADS_MCP_URL?.trim() || URL_PADRAO;
-  const s = new SessaoMcp(url, token);
-  await s.iniciar();
-  return s;
+  const token = await obterAccessToken();
+  if (!token) throw new Error("NoBreakAds não conectado (Integrações → Conectar)");
+  try {
+    const s = new SessaoMcp(mcpUrl(), token);
+    await s.iniciar();
+    return s;
+  } catch (e) {
+    if (!(e instanceof NaoAutorizado)) throw e;
+    // Token pode ter expirado antes do previsto: renova uma vez e tenta de novo.
+    const novo = await obterAccessToken(true);
+    if (!novo || novo === token) throw e;
+    const s = new SessaoMcp(mcpUrl(), novo);
+    await s.iniciar();
+    return s;
+  }
+}
+
+// Teste da conexão (botão em Integrações): lista 1 cliente.
+export async function testarConexaoNb(): Promise<number> {
+  const s = await abrirSessao();
+  const r = await s.chamar<{ meta?: { total?: number } }>("list_clients", {
+    limit: 1,
+  });
+  return r?.meta?.total ?? 0;
 }
 
 // ---------------------------------------------------------------------------
