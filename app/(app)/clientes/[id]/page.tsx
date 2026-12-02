@@ -6,6 +6,8 @@ import { waLink } from "@/lib/whatsapp";
 import { getDemandasDoCliente } from "@/lib/todoist";
 import { MetaMetrics } from "@/components/meta-metrics";
 import type { MetaPeriodo } from "@/lib/meta";
+import { nobreakadsConfigurado } from "@/lib/nobreakads";
+import { vincularNobreakAds } from "@/lib/actions/nobreakads";
 import { NoteForm } from "@/components/note-form";
 import { DeleteButton } from "@/components/delete-button";
 import { StatusSelect } from "@/components/status-select";
@@ -261,6 +263,32 @@ export default async function ClienteDetailPage({
               adAccountId={client.metaAdAccountId}
               periodo={metaPeriodo}
             />
+          )}
+
+          {/* Vínculo com o NoBreakAds (só recorrentes) */}
+          {nobreakadsConfigurado() && client.categoria === "RECORRENTE" && (
+            <section className="card flex flex-wrap items-center justify-between gap-3 p-4">
+              <div className="text-sm">
+                <span className="font-semibold text-text-primary">NoBreakAds</span>{" "}
+                {client.nobreakAdsClientId ? (
+                  <span className="badge badge-success">Vinculado</span>
+                ) : (
+                  <span className="badge badge-warning">Não vinculado</span>
+                )}
+                <p className="mt-1 text-xs text-text-muted">
+                  {client.nobreakAdsClientId
+                    ? "Pausar o cliente no funil desativa ele lá; voltar para uma etapa ativa reativa."
+                    : "Vincula pelo nome ao cadastro existente lá — ou cadastra, se não existir."}
+                </p>
+              </div>
+              {!client.nobreakAdsClientId && (
+                <form action={vincularNobreakAds.bind(null, client.id)}>
+                  <button type="submit" className="btn-secondary">
+                    Vincular ao NoBreakAds
+                  </button>
+                </form>
+              )}
+            </section>
           )}
 
           {/* Diário de interações */}

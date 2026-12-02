@@ -15,6 +15,7 @@ export type StageLite = {
   cor: string | null;
   ordem?: number;
   contaComoAtivo?: boolean;
+  pausaNobreakAds?: boolean;
 };
 
 export const STAGE_DEFAULT_COLOR = "#6b7280";

@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
 import { clientSchema } from "@/lib/validation";
 import { CATEGORIA_ORDER } from "@/lib/labels";
+import { sincronizarCadastro, sincronizarEtapa } from "@/lib/nobreakads-sync";
 import type { Categoria, Prisma, TipoContato } from "@prisma/client";
 
 const CONTATO_TIPOS: TipoContato[] = ["WHATSAPP", "TELEFONE", "EMAIL"];
@@ -126,6 +127,9 @@ export async function createClient(
     },
   });
 
+  // Recorrentes são espelhados no NoBreakAds (não bloqueia em caso de falha).
+  await sincronizarCadastro(client.id);
+
   revalidatePath("/clientes");
   redirect(`/clientes/${client.id}`);
 }
@@ -209,6 +213,8 @@ export async function updateClient(
     }
   });
 
+  if (stageMudou) await sincronizarEtapa(id, existing.stageId, novoStageId);
+
   revalidatePath("/clientes");
   revalidatePath(`/clientes/${id}`);
   redirect(`/clientes/${id}`);
@@ -253,6 +259,8 @@ async function moverEtapa(clientId: string, stageId: string) {
       },
     }),
   ]);
+
+  await sincronizarEtapa(clientId, existing.stageId, stageId);
 
   revalidatePath("/comercial");
   revalidatePath("/clientes");
@@ -322,10 +330,21 @@ export async function bulkUpdateClients(
     return { error: "Campo inválido" };
   }
 
+  // Etapas anteriores, para espelhar pausas/reativações no NoBreakAds.
+  const antes =
+    campo === "stage"
+      ? await prisma.client.findMany({
+          where: { id: { in: ids } },
+          select: { id: true, stageId: true },
+        })
+      : [];
+
   const { count } = await prisma.client.updateMany({
     where: { id: { in: ids } },
     data,
   });
+  for (const c of antes) await sincronizarEtapa(c.id, c.stageId, valor);
+
   revalidatePath("/clientes");
   return { ok: `${count} cliente(s) atualizado(s).` };
 }

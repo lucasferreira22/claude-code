@@ -131,6 +131,10 @@ model Client {
   // (ex: "act_123456789"). Usado para puxar as métricas dos anúncios.
   metaAdAccountId String?
 
+  // Vínculo com o cliente no NoBreakAds (id de lá). Preenchido ao cadastrar
+  // (recorrentes) ou ao localizar pelo nome na primeira sincronização.
+  nobreakAdsClientId String?
+
   observacoes String?
 
   criadoEm     DateTime @default(now())
@@ -160,6 +164,9 @@ model PipelineStage {
   ordem         Int      @default(0)
   cor           String?  // hex (#rrggbb) para badges e gráfico
   contaComoAtivo Boolean @default(false)
+  // Mover um cliente recorrente para esta etapa desativa o cliente no
+  // NoBreakAds (e sair dela reativa). Semeado como true só em "Pausado".
+  pausaNobreakAds Boolean @default(false)
   criadoEm      DateTime @default(now())
   atualizadoEm  DateTime @updatedAt
 

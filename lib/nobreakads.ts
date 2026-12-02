@@ -1,0 +1,242 @@
+// Cliente do NoBreakAds via MCP (Model Context Protocol) sobre HTTP — o mesmo
+// endpoint que o conector usa. Fala JSON-RPC 2.0 no transporte "Streamable
+// HTTP": initialize → (Mcp-Session-Id) → notifications/initialized →
+// tools/call. A resposta pode vir como JSON ou como SSE (linhas "data:").
+//
+// Credencial em NOBREAKADS_TOKEN (variável de ambiente secreta, só na Vercel).
+// NOBREAKADS_MCP_URL é opcional (padrão: endpoint oficial).
+
+const URL_PADRAO = "https://mcp.nobreakads.com/api/mcp";
+const PROTOCOLO = "2025-06-18";
+const TIMEOUT_MS = 15_000;
+
+export function nobreakadsConfigurado(): boolean {
+  return Boolean(process.env.NOBREAKADS_TOKEN?.trim());
+}
+
+type JsonRpcResposta = {
+  id?: number | string | null;
+  result?: unknown;
+  error?: { code?: number; message?: string };
+};
+
+// Extrai a resposta JSON-RPC com o id esperado de um corpo SSE.
+function lerSSE(corpo: string, id: number): JsonRpcResposta | null {
+  for (const evento of corpo.split(/\r?\n\r?\n/)) {
+    const dados = evento
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith("data:"))
+      .map((l) => l.slice(5).trimStart())
+      .join("\n");
+    if (!dados) continue;
+    try {
+      const msg = JSON.parse(dados) as JsonRpcResposta;
+      if (msg && msg.id === id) return msg;
+    } catch {
+      // evento que não é JSON: ignora
+    }
+  }
+  return null;
+}
+
+// O servidor marca textos vindos de usuários com ⟦untrusted_data⟧…⟦/untrusted_data⟧.
+// Para o CRM é só dado: removemos os marcadores e ficamos com o conteúdo.
+export function limparMarcadores(s: string): string {
+  return s.replace(/⟦\/?untrusted_data⟧/g, "");
+}
+
+class SessaoMcp {
+  private sessionId: string | null = null;
+  private proximoId = 1;
+
+  constructor(
+    private readonly url: string,
+    private readonly token: string
+  ) {}
+
+  private async post(corpo: object): Promise<Response> {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      Authorization: `Bearer ${this.token}`,
+      "MCP-Protocol-Version": PROTOCOLO,
+    };
+    if (this.sessionId) headers["Mcp-Session-Id"] = this.sessionId;
+    return fetch(this.url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(corpo),
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+  }
+
+  private async rpc(method: string, params: object): Promise<unknown> {
+    const id = this.proximoId++;
+    const res = await this.post({ jsonrpc: "2.0", id, method, params });
+
+    const sid = res.headers.get("mcp-session-id");
+    if (sid) this.sessionId = sid;
+
+    const texto = await res.text();
+    if (!res.ok) {
+      const motivo =
+        res.status === 401 || res.status === 403
+          ? "credencial recusada (verifique NOBREAKADS_TOKEN)"
+          : texto.slice(0, 200) || res.statusText;
+      throw new Error(`NoBreakAds HTTP ${res.status}: ${motivo}`);
+    }
+
+    const tipo = res.headers.get("content-type") ?? "";
+    let msg: JsonRpcResposta | null = null;
+    if (tipo.includes("text/event-stream")) {
+      msg = lerSSE(texto, id);
+    } else {
+      try {
+        msg = JSON.parse(texto) as JsonRpcResposta;
+      } catch {
+        msg = null;
+      }
+    }
+    if (!msg) throw new Error("NoBreakAds: resposta inválida do servidor");
+    if (msg.error)
+      throw new Error(`NoBreakAds: ${msg.error.message ?? "erro desconhecido"}`);
+    return msg.result;
+  }
+
+  async iniciar(): Promise<void> {
+    await this.rpc("initialize", {
+      protocolVersion: PROTOCOLO,
+      capabilities: {},
+      clientInfo: { name: "crm-focus-digital", version: "1.0.0" },
+    });
+    // Notificação: sem id, o servidor responde 202 sem corpo.
+    const res = await this.post({
+      jsonrpc: "2.0",
+      method: "notifications/initialized",
+    });
+    await res.body?.cancel().catch(() => {});
+  }
+
+  // Chama uma tool e devolve o conteúdo de texto já convertido de JSON quando
+  // possível. Erro da tool (isError) vira exceção com a mensagem dela.
+  async chamar<T = unknown>(nome: string, args: object): Promise<T> {
+    const result = (await this.rpc("tools/call", {
+      name: nome,
+      arguments: args,
+    })) as {
+      content?: { type: string; text?: string }[];
+      structuredContent?: unknown;
+      isError?: boolean;
+    };
+
+    const texto = limparMarcadores(
+      (result?.content ?? [])
+        .filter((c) => c.type === "text" && c.text)
+        .map((c) => c.text)
+        .join("\n")
+    );
+    if (result?.isError)
+      throw new Error(`NoBreakAds (${nome}): ${texto.slice(0, 300) || "erro"}`);
+
+    if (result?.structuredContent !== undefined)
+      return result.structuredContent as T;
+    try {
+      return JSON.parse(texto) as T;
+    } catch {
+      return texto as T;
+    }
+  }
+}
+
+async function abrirSessao(): Promise<SessaoMcp> {
+  const token = process.env.NOBREAKADS_TOKEN?.trim();
+  if (!token) throw new Error("NoBreakAds não configurado (NOBREAKADS_TOKEN)");
+  const url = process.env.NOBREAKADS_MCP_URL?.trim() || URL_PADRAO;
+  const s = new SessaoMcp(url, token);
+  await s.iniciar();
+  return s;
+}
+
+// ---------------------------------------------------------------------------
+// Operações usadas pelo CRM
+// ---------------------------------------------------------------------------
+
+// Normaliza nomes para comparação: sem acento, minúsculo, espaços únicos.
+export function normalizarNome(s: string): string {
+  return limparMarcadores(s)
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+type ClienteNb = { id: string; trade_name: string; is_active: boolean };
+
+// Procura um cliente pelo nome. `exato` só é preenchido se o nome bater
+// exatamente (ignorando acento/maiúsculas) — evita vincular ao cliente errado.
+// `parecidos` são os demais resultados da busca (para não criar duplicado).
+export async function buscarClientesNb(
+  nome: string
+): Promise<{ exato: ClienteNb | null; parecidos: ClienteNb[] }> {
+  const s = await abrirSessao();
+  const r = await s.chamar<{ data?: ClienteNb[] }>("list_clients", {
+    search: nome.trim(),
+    limit: 20,
+  });
+  const alvo = normalizarNome(nome);
+  const todos = (r?.data ?? []).map((c) => ({
+    ...c,
+    trade_name: limparMarcadores(c.trade_name),
+  }));
+  const exato = todos.find((c) => normalizarNome(c.trade_name) === alvo) ?? null;
+  return { exato, parecidos: todos.filter((c) => c !== exato) };
+}
+
+export async function buscarClienteNb(nome: string): Promise<ClienteNb | null> {
+  return (await buscarClientesNb(nome)).exato;
+}
+
+export type NovoClienteNb = {
+  trade_name: string;
+  legal_name?: string;
+  description?: string;
+  whatsapp?: string; // +55...
+};
+
+export async function criarClienteNb(dados: NovoClienteNb): Promise<string> {
+  const s = await abrirSessao();
+  const args: Record<string, string> = { trade_name: dados.trade_name };
+  if (dados.legal_name) args.legal_name = dados.legal_name;
+  if (dados.description) args.description = dados.description.slice(0, 1000);
+  if (dados.whatsapp) args.whatsapp = dados.whatsapp;
+
+  const r = await s.chamar<{ id?: string; data?: { id?: string } }>(
+    "create_client",
+    args
+  );
+  const id = r?.id ?? r?.data?.id;
+  if (!id) throw new Error("NoBreakAds: cadastro sem id na resposta");
+  return id;
+}
+
+// Ativa/desativa. Desativar exige 2 chamadas: a 1ª devolve um confirm_token
+// (não executa nada) e a 2ª, com o token, executa. A ação no CRM (mover o
+// cliente para a etapa de pausa) é a confirmação do usuário.
+export async function definirAtivoNb(id: string, ativo: boolean): Promise<void> {
+  const s = await abrirSessao();
+  const r = await s.chamar<{ status?: string; confirm_token?: string }>(
+    "set_client_active",
+    { id, is_active: ativo }
+  );
+  if (r?.status === "confirmation_required" || r?.confirm_token) {
+    if (!r.confirm_token)
+      throw new Error("NoBreakAds: confirmação pedida sem confirm_token");
+    await s.chamar("set_client_active", {
+      id,
+      is_active: ativo,
+      confirm_token: r.confirm_token,
+    });
+  }
+}
