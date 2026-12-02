@@ -186,8 +186,8 @@ async function garantirCliente(
   if (!res.ok || !j.client_id)
     throw new Error(
       `Registro no NoBreakAds recusado (${res.status}): ${
-        j.error_description ?? j.error ?? "sem detalhes"
-      }`
+        j.error_description ?? j.message ?? j.error ?? "sem detalhes"
+      }. A URL de retorno ${redirectUri} precisa estar liberada pelo NoBreakAds.`
     );
   return { clientId: j.client_id, clientSecret: j.client_secret ?? null };
 }

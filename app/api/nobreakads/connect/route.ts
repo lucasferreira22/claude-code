@@ -8,13 +8,19 @@ export const dynamic = "force-dynamic";
 
 // Botão "Conectar à NoBreakAds": manda para o login deles (OAuth + PKCE).
 export async function GET(req: NextRequest) {
+  // A volta do login só é aceita no domínio liberado no NoBreakAds. Se o CRM
+  // foi aberto por outro domínio, começa a conexão por lá (o cookie do state
+  // precisa estar no mesmo domínio do callback).
+  const redirectUri = redirectUriDe(req.nextUrl.origin);
+  const destino = new URL(redirectUri);
+  if (destino.host !== req.nextUrl.host)
+    return NextResponse.redirect(`${destino.origin}/api/nobreakads/connect`);
+
   const session = await auth();
   if (!session?.user) return NextResponse.redirect(new URL("/login", req.url));
 
   try {
-    const { url, state, verifier } = await iniciarConexao(
-      redirectUriDe(req.nextUrl.origin)
-    );
+    const { url, state, verifier } = await iniciarConexao(redirectUri);
     const res = NextResponse.redirect(url);
     res.cookies.set(COOKIE_OAUTH, cifrar(
         JSON.stringify({
