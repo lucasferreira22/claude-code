@@ -9,6 +9,7 @@ import type { MetaPeriodo } from "@/lib/meta";
 import { nobreakadsConectado } from "@/lib/nobreakads-oauth";
 import { vincularNobreakAds } from "@/lib/actions/nobreakads";
 import { SugestaoCard } from "@/components/sugestao-card";
+import { selectSugestao } from "@/lib/gestor-ia";
 import { NoteForm } from "@/components/note-form";
 import { DeleteButton } from "@/components/delete-button";
 import { StatusSelect } from "@/components/status-select";
@@ -31,6 +32,9 @@ function Field({ label, value }: { label: string; value: React.ReactNode }) {
     </div>
   );
 }
+
+// O botão Aplicar (server action) pode esperar o Google concluir a alteração.
+export const maxDuration = 60;
 
 export default async function ClienteDetailPage({
   params,
@@ -76,18 +80,7 @@ export default async function ClienteDetailPage({
       .findMany({
         where: { clientId: client.id, status: "PENDENTE" },
         orderBy: [{ prioridade: "asc" }, { criadoEm: "desc" }],
-        select: {
-          id: true,
-          clientId: true,
-          clienteNome: true,
-          plataforma: true,
-          prioridade: true,
-          categoria: true,
-          titulo: true,
-          detalhe: true,
-          status: true,
-          resolvidoEm: true,
-        },
+        select: selectSugestao,
       })
       .catch(() => []),
   ]);

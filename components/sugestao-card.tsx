@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { resolverSugestao } from "@/lib/actions/gestor-ia";
-import { formatDate } from "@/lib/labels";
+import { formatDate, formatDateTime } from "@/lib/labels";
+import { acaoSchema, descreverAcao } from "@/lib/gestor-ia";
+import { AplicarAcao } from "@/components/aplicar-acao";
 
 export type SugestaoView = {
   id: string;
@@ -13,7 +15,12 @@ export type SugestaoView = {
   detalhe: string | null;
   status: "PENDENTE" | "FEITA" | "DESCARTADA" | "SUBSTITUIDA";
   resolvidoEm: Date | null;
+  acao?: unknown;
+  execucao?: unknown;
+  aplicadaEm?: Date | null;
 };
+
+type ExecucaoView = { etapa?: string; resumo?: string; erro?: string; em?: string };
 
 const PRIORIDADE: Record<SugestaoView["prioridade"], { label: string; cls: string }> = {
   ALTA: { label: "Alta", cls: "badge-danger" },
@@ -54,6 +61,11 @@ export function SugestaoCard({
 }) {
   const pendente = s.status === "PENDENTE";
   const p = PRIORIDADE[s.prioridade];
+  const acao = acaoSchema.safeParse(s.acao);
+  const exec = (s.execucao ?? null) as ExecucaoView | null;
+  // Última tentativa que não deu certo (fica visível até a próxima).
+  const falhaAnterior =
+    pendente && exec && (exec.etapa === "FALHOU" || exec.etapa === "INCERTA") ? exec : null;
   return (
     <li
       className={`rounded-button border border-border-subtle p-4 ${
@@ -86,9 +98,22 @@ export function SugestaoCard({
           )}
           {!pendente && (
             <p className="text-xs text-text-muted">
-              {STATUS[s.status]}
-              {s.resolvidoEm ? ` em ${formatDate(s.resolvidoEm)}` : ""}
+              {s.aplicadaEm
+                ? `Aplicada pelo CRM em ${formatDateTime(s.aplicadaEm)}${exec?.resumo ? ` — ${exec.resumo}` : ""}`
+                : `${STATUS[s.status]}${s.resolvidoEm ? ` em ${formatDate(s.resolvidoEm)}` : ""}`}
             </p>
+          )}
+          {falhaAnterior && (
+            <p className="text-xs text-status-error">
+              Última tentativa de aplicar{falhaAnterior.em ? ` (${formatDateTime(falhaAnterior.em)})` : ""}:{" "}
+              {falhaAnterior.erro ?? "não concluída"}
+            </p>
+          )}
+          {pendente && acao.success && (
+            <div className="pt-2">
+              {/* key: o estado do botão não pode passar para outro card quando a lista muda */}
+              <AplicarAcao key={s.id} id={s.id} descricao={descreverAcao(acao.data)} />
+            </div>
           )}
         </div>
         <div className="flex shrink-0 gap-2">
@@ -106,7 +131,8 @@ export function SugestaoCard({
               </form>
             </>
           ) : (
-            s.status !== "SUBSTITUIDA" && (
+            // Aplicada pelo CRM não reabre: a alteração já está na conta.
+            s.status !== "SUBSTITUIDA" && !s.aplicadaEm && (
               <form action={resolverSugestao.bind(null, s.id, "PENDENTE")}>
                 <button type="submit" className="btn-secondary">
                   Reabrir
