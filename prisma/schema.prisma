@@ -26,6 +26,7 @@ model User {
   // Notas/registros de histórico criados por este usuário
   notas               ClientNote[]
   mudancasStatus      ClientStatusHistory[]
+  codigosSenha        PasswordResetCode[]
 
   @@map("users")
 }
@@ -406,4 +407,21 @@ model GestorSugestao {
   @@index([analiseId])
   @@index([status])
   @@map("gestor_sugestoes")
+}
+
+// Códigos de recuperação de senha enviados por e-mail ("Esqueci minha senha").
+// Guarda só o HMAC do código (chave derivada do AUTH_SECRET); vale 15 min,
+// uso único e no máximo 5 tentativas.
+model PasswordResetCode {
+  id         String    @id @default(cuid())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId     String
+  codigoHash String
+  expiraEm   DateTime
+  tentativas Int       @default(0)
+  usadoEm    DateTime?
+  criadoEm   DateTime  @default(now())
+
+  @@index([userId, criadoEm])
+  @@map("password_reset_codes")
 }
