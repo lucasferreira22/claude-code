@@ -29,11 +29,16 @@ export default async function NovoClientePage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <Link href="/clientes" className="text-sm text-accent-primary hover:underline">
-          ← Voltar para clientes
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <Link href="/clientes" className="text-sm text-accent-primary hover:underline">
+            ← Voltar para clientes
+          </Link>
+          <h1 className="mt-1 text-2xl font-bold">Novo cliente</h1>
+        </div>
+        <Link href="/importar" className="btn-secondary">
+          Importar CSV
         </Link>
-        <h1 className="mt-1 text-2xl font-bold">Novo cliente</h1>
       </div>
 
       <ClientForm

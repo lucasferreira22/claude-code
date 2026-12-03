@@ -58,9 +58,13 @@ function montarMenu(categorias: { id: string; nome: string }[]): Secao[] {
               label: "Todos os clientes",
               ativo: (p) => comeca("/clientes")(p) && p !== "/clientes/novo",
             },
-            { href: "/clientes/novo", label: "Novo cliente", ativo: exato("/clientes/novo") },
+            {
+              href: "/clientes/novo",
+              label: "Novo cliente",
+              // Importar CSV fica como botão dentro de Novo cliente.
+              ativo: (p) => p === "/clientes/novo" || comeca("/importar")(p),
+            },
             { href: "/agencias", label: "Agências parceiras", ativo: comeca("/agencias") },
-            { href: "/importar", label: "Importar CSV", ativo: comeca("/importar") },
           ],
         },
         { tipo: "link", href: "/comercial", label: "Comercial", icone: I.comercial, ativo: comeca("/comercial") },
