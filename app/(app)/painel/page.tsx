@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import {
   summarize,
   proximosVencimentos,
+  renovacoesVencidas,
   type FinanceClient,
 } from "@/lib/finance";
 import {
@@ -352,6 +353,19 @@ export default async function PainelPage() {
         dia,
       });
     }
+  }
+
+  // Renovações de hospedagem/domínio vencidas e não renovadas.
+  for (const v of renovacoesVencidas(clients)) {
+    atrasados.push({
+      key: `r-${v.clientId}`,
+      clienteId: v.clientId,
+      clienteNome: v.nome,
+      valor: v.valor ?? 0,
+      competencia: competenciaDe(v.data),
+      label: "Renovação de hospedagem",
+      dia: v.data.getDate(),
+    });
   }
 
   // Mais antigos primeiro.
