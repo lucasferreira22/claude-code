@@ -27,6 +27,7 @@ model User {
   notas               ClientNote[]
   mudancasStatus      ClientStatusHistory[]
   codigosSenha        PasswordResetCode[]
+  notasGestor         GestorNota[]
 
   @@map("users")
 }
@@ -408,12 +409,32 @@ model GestorSugestao {
   execucao       Json?
   aplicadaEm     DateTime?
   aplicadaPorId  String?
+  notas          GestorNota[]
   criadoEm       DateTime           @default(now())
 
   @@index([clientId, status])
   @@index([analiseId])
   @@index([status])
   @@map("gestor_sugestoes")
+}
+
+// Nota do usuário numa sugestão do gestor IA: motivo de ter feito/descartado,
+// correção da análise, aprimoramento. A tarefa agendada lê as notas antes de
+// cada análise (GET /api/gestor-ia/aprendizados) para aprender com elas.
+model GestorNota {
+  id         String         @id @default(cuid())
+  sugestao   GestorSugestao @relation(fields: [sugestaoId], references: [id], onDelete: Cascade)
+  sugestaoId String
+  autor      User?          @relation(fields: [autorId], references: [id], onDelete: SetNull)
+  autorId    String?
+  texto      String
+  // true = vale para todos os clientes; false = só para o cliente da sugestão
+  geral      Boolean        @default(false)
+  criadoEm   DateTime       @default(now())
+
+  @@index([sugestaoId])
+  @@index([criadoEm])
+  @@map("gestor_notas")
 }
 
 // Códigos de recuperação de senha enviados por e-mail ("Esqueci minha senha").

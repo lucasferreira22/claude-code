@@ -3,6 +3,8 @@ import { resolverSugestao } from "@/lib/actions/gestor-ia";
 import { formatDate, formatDateTime } from "@/lib/labels";
 import { acaoSchema, descreverAcao } from "@/lib/gestor-ia";
 import { AplicarAcao } from "@/components/aplicar-acao";
+import { NotaSugestao } from "@/components/nota-sugestao";
+import { excluirNota } from "@/lib/actions/gestor-ia";
 
 export type SugestaoView = {
   id: string;
@@ -18,6 +20,13 @@ export type SugestaoView = {
   acao?: unknown;
   execucao?: unknown;
   aplicadaEm?: Date | null;
+  notas?: {
+    id: string;
+    texto: string;
+    geral: boolean;
+    criadoEm: Date;
+    autor: { nome: string } | null;
+  }[];
 };
 
 type ExecucaoView = { etapa?: string; resumo?: string; erro?: string; em?: string };
@@ -109,6 +118,37 @@ export function SugestaoCard({
               {falhaAnterior.erro ?? "não concluída"}
             </p>
           )}
+          {s.notas && s.notas.length > 0 && (
+            <ul className="space-y-1 pt-1">
+              {s.notas.map((n) => (
+                <li
+                  key={n.id}
+                  className="flex items-start gap-2 rounded-button bg-surface-elevated px-3 py-2 text-sm"
+                >
+                  <span aria-hidden>📝</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="whitespace-pre-wrap text-text-primary">{n.texto}</p>
+                    <p className="text-xs text-text-muted">
+                      {n.autor?.nome ?? "—"} · {formatDateTime(n.criadoEm)} ·{" "}
+                      {n.geral ? "vale para todos os clientes" : "só este cliente"}
+                    </p>
+                  </div>
+                  <form action={excluirNota.bind(null, n.id)}>
+                    <button
+                      type="submit"
+                      className="text-xs text-text-muted hover:text-status-error"
+                      title="Excluir nota"
+                    >
+                      Excluir
+                    </button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="pt-1">
+            <NotaSugestao sugestaoId={s.id} clienteNome={s.clienteNome} />
+          </div>
           {pendente && acao.success && (
             <div className="pt-2">
               {/* key: o estado do botão não pode passar para outro card quando a lista muda */}

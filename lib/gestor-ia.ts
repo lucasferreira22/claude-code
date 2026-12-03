@@ -216,6 +216,10 @@ export const selectSugestao = {
   acao: true,
   execucao: true,
   aplicadaEm: true,
+  notas: {
+    orderBy: { criadoEm: "asc" },
+    select: { id: true, texto: true, geral: true, criadoEm: true, autor: { select: { nome: true } } },
+  },
 } as const;
 
 // Texto curto do botão/ação, sem consultar a plataforma.
@@ -239,4 +243,80 @@ export function descreverAcao(a: Acao): string {
     case "NEGATIVAR":
       return `Negativar ${a.termos.length === 1 ? `"${a.termos[0].texto}"` : `${a.termos.length} termos`} ${fem ? "na" : "no"} ${n}${alvo}`;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Aprendizado: as notas do dono nas sugestões viram orientação para as
+// próximas análises. A tarefa agendada busca isto antes de analisar.
+// ---------------------------------------------------------------------------
+const DIAS_APRENDIZADO = 365;
+
+export async function listarAprendizados() {
+  const desde = new Date(Date.now() - DIAS_APRENDIZADO * 86_400_000);
+  const [notas, descartadas] = await Promise.all([
+    prisma.gestorNota.findMany({
+      where: { criadoEm: { gte: desde } },
+      orderBy: { criadoEm: "desc" },
+      take: 300,
+      select: {
+        texto: true,
+        geral: true,
+        criadoEm: true,
+        sugestao: {
+          select: {
+            clienteNome: true,
+            plataforma: true,
+            categoria: true,
+            titulo: true,
+            detalhe: true,
+            status: true,
+            aplicadaEm: true,
+            client: { select: { nomeRazaoSocial: true, nobreakAdsClientId: true } },
+          },
+        },
+      },
+    }),
+    // Descartadas sem nota também ensinam (o dono não quis seguir).
+    prisma.gestorSugestao.findMany({
+      where: { status: "DESCARTADA", resolvidoEm: { gte: new Date(Date.now() - 90 * 86_400_000) }, notas: { none: {} } },
+      orderBy: { resolvidoEm: "desc" },
+      take: 100,
+      select: {
+        clienteNome: true,
+        plataforma: true,
+        categoria: true,
+        titulo: true,
+        resolvidoEm: true,
+        client: { select: { nobreakAdsClientId: true } },
+      },
+    }),
+  ]);
+
+  const statusDe = (s: { status: string; aplicadaEm: Date | null }) =>
+    s.aplicadaEm ? "APLICADA" : s.status;
+
+  return {
+    instrucao:
+      "Notas escritas pelo dono da agência sobre sugestões anteriores. Siga-as nas próximas análises: notas 'geral' valem para todos os clientes; as demais, só para o cliente indicado. As mais recentes prevalecem.",
+    notas: notas.map((n) => ({
+      em: n.criadoEm.toISOString().slice(0, 10),
+      escopo: n.geral ? "geral" : "cliente",
+      cliente: n.sugestao.client?.nomeRazaoSocial ?? n.sugestao.clienteNome,
+      nobreakadsClientId: n.sugestao.client?.nobreakAdsClientId ?? null,
+      plataforma: n.sugestao.plataforma,
+      categoria: n.sugestao.categoria,
+      sugestao: n.sugestao.titulo,
+      detalheDaSugestao: n.sugestao.detalhe?.slice(0, 400) ?? null,
+      statusDaSugestao: statusDe(n.sugestao),
+      nota: n.texto,
+    })),
+    descartadasSemNota: descartadas.map((d) => ({
+      em: d.resolvidoEm?.toISOString().slice(0, 10) ?? null,
+      cliente: d.clienteNome,
+      nobreakadsClientId: d.client?.nobreakAdsClientId ?? null,
+      plataforma: d.plataforma,
+      categoria: d.categoria,
+      sugestao: d.titulo,
+    })),
+  };
 }
