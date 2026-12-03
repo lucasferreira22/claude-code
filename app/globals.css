@@ -173,6 +173,31 @@ html.dados-ocultos .sensivel {
   transition: width 0.2s ease;
 }
 
+/* Grupos do menu: no celular e no menu recolhido viram um link direto
+   (nav-grupo-link); com o menu aberto, botão com seta + submenu. */
+.app-sidebar .nav-grupo-botao,
+.app-sidebar .nav-sub {
+  display: none;
+}
+@media (min-width: 768px) {
+  .app-sidebar .nav-grupo-link {
+    display: none;
+  }
+  .app-sidebar .nav-grupo-botao {
+    display: flex;
+  }
+  .app-sidebar .nav-sub {
+    display: block;
+  }
+  :root[data-sidebar="collapsed"] .app-sidebar .nav-grupo-link {
+    display: flex;
+  }
+  :root[data-sidebar="collapsed"] .app-sidebar .nav-grupo-botao,
+  :root[data-sidebar="collapsed"] .app-sidebar .nav-sub {
+    display: none;
+  }
+}
+
 @media (min-width: 768px) {
   :root[data-sidebar="collapsed"] .app-sidebar {
     width: 4.5rem;

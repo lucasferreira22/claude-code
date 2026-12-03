@@ -1,6 +1,8 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
+import { prisma } from "@/lib/prisma";
 import { Nav } from "@/components/nav";
 import { LogoutButton } from "@/components/logout-button";
 import { PrivacyToggle } from "@/components/privacy-toggle";
@@ -17,6 +19,15 @@ export default async function AppLayout({
 }) {
   const session = await auth();
   if (!session?.user) redirect("/login");
+
+  // Abas de cobranças avulsas do Financeiro também aparecem no menu.
+  const categorias = await prisma.chargeCategory
+    .findMany({
+      where: { ativo: true },
+      orderBy: [{ ordem: "asc" }, { criadoEm: "asc" }],
+      select: { id: true, nome: true },
+    })
+    .catch(() => []);
 
   return (
     <div className="min-h-screen bg-surface-page text-text-primary md:flex">
@@ -44,7 +55,9 @@ export default async function AppLayout({
         </div>
 
         <div className="sidebar-scroll flex-1 overflow-y-auto px-3 py-2">
-          <Nav />
+          <Suspense>
+            <Nav categorias={categorias} />
+          </Suspense>
         </div>
 
         <div className="sidebar-footer flex flex-wrap items-center gap-3 border-t border-border-default px-4 py-3">
