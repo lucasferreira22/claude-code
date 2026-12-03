@@ -671,7 +671,7 @@ export default async function PainelPage() {
                         {formatCurrency(p.valor)}
                       </span>
                       <span className="text-xs font-medium text-status-error">
-                        {`venceu em ${formatDate(new Date(dataVenc(p)))}`}
+                        {`venceu ${formatDate(new Date(dataVenc(p)))}`}
                       </span>
                     </div>
                   </li>
