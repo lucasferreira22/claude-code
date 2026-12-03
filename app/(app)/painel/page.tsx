@@ -378,6 +378,14 @@ export default async function PainelPage() {
     }
   }
 
+  // Sugestões do gestor IA (tabela pode ainda não existir: ignora erro).
+  const [sugestoesPendentes, sugestoesAltas] = await Promise.all([
+    prisma.gestorSugestao.count({ where: { status: "PENDENTE" } }).catch(() => 0),
+    prisma.gestorSugestao
+      .count({ where: { status: "PENDENTE", prioridade: "ALTA" } })
+      .catch(() => 0),
+  ]);
+
   // Contagem de clientes por etapa (para o gráfico de rosca).
   const countByStage = new Map<string, number>();
   for (const r of rows)
@@ -433,6 +441,24 @@ export default async function PainelPage() {
           Visão geral · {formatCompetencia(competencia)}
         </p>
       </div>
+
+      {/* Sugestões pendentes do gestor de tráfego IA */}
+      {sugestoesPendentes > 0 && (
+        <Link
+          href="/gestor-ia"
+          className="card flex flex-wrap items-center justify-between gap-3 p-4 transition-colors hover:bg-surface-hover"
+        >
+          <span className="text-sm text-text-primary">
+            <span className="font-semibold">Gestor IA:</span>{" "}
+            {sugestoesPendentes} sugest{sugestoesPendentes === 1 ? "ão" : "ões"} de
+            otimização pendente{sugestoesPendentes === 1 ? "" : "s"}
+            {sugestoesAltas > 0 && (
+              <span className="badge badge-danger ml-2">{sugestoesAltas} alta</span>
+            )}
+          </span>
+          <span className="text-sm text-accent-primary">Ver sugestões →</span>
+        </Link>
+      )}
 
       {/* ═══════════════════════════════════════════════════════════════
           BENTO GRID — Dashboard principal
