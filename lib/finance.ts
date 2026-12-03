@@ -71,15 +71,19 @@ export function summarize(
   let custoMensal = 0;
 
   for (const c of clients) {
-    porCategoria[c.categoria].count++;
-
     // Teve cobrança lançada neste mês? Então conta, mesmo que hoje esteja
     // pausado/encerrado. Senão, cai no valor do cadastro (clientes ativos).
+    // Quem não entra no faturamento (prospect, pausado sem cobrança,
+    // encerrado) também não entra na contagem da categoria.
     const cobrado = cobrancasPorCliente?.get(c.id);
     if (cobrado == null && !c.contaComoAtivo) continue;
 
     const v = cobrado ?? num(c.valorMensal) ?? 0;
     const hosp = hospedagemMensal(c);
+    // Hospedagem conta quem paga hospedagem (inclui recorrentes com o add-on);
+    // as demais categorias contam os clientes delas que faturam no mês.
+    if (c.categoria !== "HOSPEDAGEM") porCategoria[c.categoria].count++;
+    if (hosp > 0 || c.categoria === "HOSPEDAGEM") porCategoria.HOSPEDAGEM.count++;
     faturamentoMensal += v + hosp;
     // Mensalidade entra na categoria do cliente; a hospedagem rateada entra
     // sempre na linha "Hospedagem" (é receita de hospedagem).
