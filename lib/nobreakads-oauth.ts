@@ -24,13 +24,60 @@ export function mcpUrl(): string {
   );
 }
 
-// Permissões pedidas no login: leitura + escrita em clientes (cadastrar e
-// ativar/desativar). Automações não entram: o próprio NoBreakAds desliga e
-// religa as automações quando o cliente é desativado/reativado.
-// NOBREAKADS_SCOPE substitui, se precisar.
+// Permissões pedidas no login (pedido do dono):
+//  - leitura + escrita em clientes (cadastrar e ativar/desativar);
+//  - escrita em campanhas/anúncios, para o botão "Aplicar" do Gestor IA;
+//  - escrita em automações e em conversas (WhatsApp).
+// Os nomes exatos vêm da lista que o próprio NoBreakAds publica
+// (scopes_supported) e, se uma ação falhar por falta de permissão, do escopo
+// que o servidor disser que falta (missing_scopes). NOBREAKADS_SCOPE
+// substitui tudo.
 export const ESCOPO_ESCRITA_CLIENTES = "mcp:write:clientes";
-function escopoPedido(): string {
-  return process.env.NOBREAKADS_SCOPE?.trim() || `mcp:read ${ESCOPO_ESCRITA_CLIENTES}`;
+// Nome confirmado pelo suporte do NoBreakAds: entra sempre.
+const ESCOPO_ESCRITA_AUTOMACOES = "mcp:write:automacoes";
+const ESCRITA_CAMPANHAS =
+  /camp|anunc|\bads\b|adsmgr|gads|gerenc|trafeg|midia|google|meta/i;
+const ESCRITA_EXTRAS = /automa|convers|whats|mensag/i;
+
+export function escoposDeCampanha(disponiveis: string[] | undefined): string[] {
+  return (disponiveis ?? []).filter(
+    (s) => s.startsWith("mcp:write:") && ESCRITA_CAMPANHAS.test(s.slice("mcp:write:".length))
+  );
+}
+
+function escoposExtras(disponiveis: string[] | undefined): string[] {
+  return (disponiveis ?? []).filter(
+    (s) => s.startsWith("mcp:write:") && ESCRITA_EXTRAS.test(s.slice("mcp:write:".length))
+  );
+}
+
+function escopoPedido(meta: Metadados, faltando: string[] = []): string {
+  const env = process.env.NOBREAKADS_SCOPE?.trim();
+  const base = env
+    ? env.split(/\s+/)
+    : ["mcp:read", ESCOPO_ESCRITA_CLIENTES, ESCOPO_ESCRITA_AUTOMACOES];
+  const extras = env ? [] : [...escoposDeCampanha(meta.scopes), ...escoposExtras(meta.scopes)];
+  return [...new Set([...base, ...extras, ...faltando])].join(" ");
+}
+
+// Guarda o escopo que o servidor disse faltar (erro MCP_SCOPE_MISSING): o
+// próximo "Reconectar" já pede essa permissão.
+export async function registrarEscoposFaltando(escopos: string[]) {
+  const validos = escopos.filter((e) => /^mcp:[a-z0-9:_-]{1,60}$/i.test(e));
+  if (!validos.length) return;
+  const l = await linha();
+  if (!l) return;
+  const meta = (l.metadados as Record<string, unknown> | null) ?? {};
+  const atuais = (meta.escopos_faltando as string[] | undefined) ?? [];
+  await prisma.integracao.update({
+    where: { id: ID },
+    data: {
+      metadados: {
+        ...meta,
+        escopos_faltando: [...new Set([...atuais, ...validos])],
+      } as Prisma.InputJsonValue,
+    },
+  });
 }
 
 // O CRM pode cadastrar/pausar clientes lá? Usa o escopo devolvido na troca
@@ -213,10 +260,12 @@ function b64url(buf: Buffer) {
 // (guardado em cookie pela rota) para validar a volta.
 export async function iniciarConexao(redirectUri: string) {
   const meta = await descobrir();
+  const anterior = (await linha().catch(() => null))?.metadados as Record<string, unknown> | null;
+  const faltando = (anterior?.escopos_faltando as string[] | undefined) ?? [];
   const { clientId, clientSecret } = await garantirCliente(meta, redirectUri);
 
   const dados = {
-    metadados: meta as unknown as Prisma.InputJsonValue,
+    metadados: { ...meta, escopos_faltando: faltando } as unknown as Prisma.InputJsonValue,
     clientId,
     clientSecret: clientSecret ? cifrar(clientSecret) : null,
     redirectUri,
@@ -239,7 +288,7 @@ export async function iniciarConexao(redirectUri: string) {
   url.searchParams.set("code_challenge", challenge);
   url.searchParams.set("code_challenge_method", "S256");
   url.searchParams.set("resource", meta.resource);
-  url.searchParams.set("scope", escopoPedido());
+  url.searchParams.set("scope", escopoPedido(meta, faltando));
 
   return { url: url.toString(), state, verifier };
 }
@@ -306,9 +355,15 @@ async function salvarTokens(
     where: { id: ID },
     select: { metadados: true },
   });
+  const anterior = (atual?.metadados as Record<string, unknown> | null) ?? {};
+  const concedidos = t.scope?.split(/\s+/) ?? [];
   const metadados = {
-    ...((atual?.metadados as Record<string, unknown> | null) ?? {}),
+    ...anterior,
     ...(t.scope ? { escopo_concedido: t.scope } : {}),
+    // O que foi concedido deixa de "faltar".
+    escopos_faltando: ((anterior.escopos_faltando as string[] | undefined) ?? []).filter(
+      (e) => !concedidos.includes(e)
+    ),
   } as Prisma.InputJsonValue;
   await db.integracao.update({
     where: { id: ID },
@@ -416,6 +471,8 @@ export async function statusConexao() {
       conectadoEm: null,
       expiraEm: null,
       escopo: null,
+      disponiveis: null,
+      faltando: null,
     };
   const l = await linha().catch(() => null);
   const meta = (l?.metadados as Record<string, unknown> | null) ?? {};
@@ -425,7 +482,21 @@ export async function statusConexao() {
     conectadoEm: l?.conectadoEm ?? null,
     expiraEm: l?.expiraEm ?? null,
     escopo: (meta.escopo_concedido as string | undefined) ?? null,
+    disponiveis: (meta.scopes as string[] | undefined) ?? null,
+    faltando: (meta.escopos_faltando as string[] | undefined) ?? null,
   };
+}
+
+// O CRM tem permissão para alterar campanhas (botão Aplicar do Gestor IA)?
+// null = não dá para saber (o NoBreakAds não informou os escopos).
+export async function podeAlterarCampanhas(): Promise<boolean | null> {
+  const st = await statusConexao();
+  if (!st.conectado) return false;
+  if (st.faltando?.length) return false;
+  if (!st.escopo) return null;
+  const concedidos = st.escopo.split(/\s+/);
+  if (concedidos.includes("mcp:write") || escoposDeCampanha(concedidos).length) return true;
+  return st.disponiveis ? false : null;
 }
 
 export async function desconectar() {

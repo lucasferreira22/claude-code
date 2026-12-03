@@ -431,8 +431,8 @@ export function mensagemErro(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
   if (/HTTP 401|reconecte|não conectado/i.test(m))
     return "A conexão com o NoBreakAds expirou ou caiu. Reconecte em Integrações.";
-  if (/SCOPE|HTTP 403|permiss/i.test(m))
-    return "A conexão do CRM não tem permissão para alterar campanhas. Peça ao suporte do NoBreakAds o escopo de escrita em campanhas/anúncios, configure em NOBREAKADS_SCOPE e clique em Reconectar.";
+  if (/SCOPE|HTTP 403|permiss|unknown tool|tool not found|not found: tool|ferramenta (não|desconhecida)/i.test(m))
+    return "A conexão do CRM ainda não tem permissão para alterar campanhas. Clique em Reconectar em Integrações e aprove a permissão de campanhas/anúncios que o NoBreakAds pedir.";
   if (/STALE|409/.test(m)) return "A campanha mudou desde a prévia. Gere a prévia de novo.";
   if (/confirm_token|CONFIRM_TOKEN|expired|expirad/i.test(m)) return "A prévia expirou. Gere de novo.";
   if (/timeout|aborted/i.test(m)) return "O NoBreakAds demorou para responder.";

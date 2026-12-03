@@ -6,7 +6,12 @@
 // Acesso: conexão OAuth feita no botão "Conectar à NoBreakAds" (tokens
 // criptografados no banco, renovados sozinhos) — ver lib/nobreakads-oauth.ts.
 // NOBREAKADS_MCP_URL é opcional (padrão: endpoint oficial).
-import { mcpUrl, nobreakadsConectado, obterAccessToken } from "@/lib/nobreakads-oauth";
+import {
+  mcpUrl,
+  nobreakadsConectado,
+  obterAccessToken,
+  registrarEscoposFaltando,
+} from "@/lib/nobreakads-oauth";
 
 export { nobreakadsConectado };
 
@@ -18,7 +23,7 @@ class NaoAutorizado extends Error {}
 type JsonRpcResposta = {
   id?: number | string | null;
   result?: unknown;
-  error?: { code?: number; message?: string };
+  error?: { code?: number; message?: string; data?: unknown };
 };
 
 // Extrai a resposta JSON-RPC com o id esperado de um corpo SSE.
@@ -44,6 +49,14 @@ function lerSSE(corpo: string, id: number): JsonRpcResposta | null {
 // Para o CRM é só dado: removemos os marcadores e ficamos com o conteúdo.
 export function limparMarcadores(s: string): string {
   return s.replace(/⟦\/?untrusted_data⟧/g, "");
+}
+
+// Erro MCP_SCOPE_MISSING: o servidor diz qual escopo falta. Guardamos para o
+// próximo "Reconectar" já pedir essa permissão.
+async function anotarEscopoFaltando(texto: string) {
+  if (!/SCOPE_MISSING|missing_scopes/i.test(texto)) return;
+  const escopos = [...new Set(texto.match(/mcp:[a-z0-9:_-]+/gi) ?? [])];
+  await registrarEscoposFaltando(escopos).catch(() => {});
 }
 
 export class SessaoMcp {
@@ -104,8 +117,11 @@ export class SessaoMcp {
       }
     }
     if (!msg) throw new Error("NoBreakAds: resposta inválida do servidor");
-    if (msg.error)
-      throw new Error(`NoBreakAds: ${msg.error.message ?? "erro desconhecido"}`);
+    if (msg.error) {
+      const dados = msg.error.data ? ` ${JSON.stringify(msg.error.data).slice(0, 500)}` : "";
+      await anotarEscopoFaltando(`${msg.error.message ?? ""}${dados}`);
+      throw new Error(`NoBreakAds: ${msg.error.message ?? "erro desconhecido"}${dados}`);
+    }
     return msg.result;
   }
 
@@ -156,6 +172,7 @@ export class SessaoMcp {
         .map((c) => c.text)
         .join("\n")
     );
+    if (result?.isError) await anotarEscopoFaltando(texto);
     if (result?.isError)
       throw new Error(`NoBreakAds (${nome}): ${texto.slice(0, 300) || "erro"}`);
 
