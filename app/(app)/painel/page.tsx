@@ -368,8 +368,17 @@ export default async function PainelPage() {
     });
   }
 
-  // Mais antigos primeiro.
-  atrasados.sort((a, b) => a.competencia.localeCompare(b.competencia));
+  // Mais atrasado primeiro: ordena pela data de vencimento (competência + dia;
+  // dia ausente = dia 1, e limitado ao último dia do mês).
+  const dataVenc = (a: Atraso) => {
+    const [y, m] = a.competencia.split("-").map(Number);
+    const ultimo = new Date(y, m, 0).getDate();
+    return new Date(y, m - 1, Math.min(a.dia ?? 1, ultimo)).getTime();
+  };
+  atrasados.sort(
+    (a, b) =>
+      dataVenc(a) - dataVenc(b) || a.clienteNome.localeCompare(b.clienteNome)
+  );
 
   // Tarefas pendentes (com prazo) do Todoist — atrasadas primeiro.
   let tarefas: {
