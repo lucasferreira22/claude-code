@@ -38,6 +38,45 @@ export async function resolverSugestao(
   revalidar(s.clientId);
 }
 
+// Nota do usuário numa sugestão (o gestor IA lê antes das próximas análises).
+export type NotaState = { ok?: boolean; erro?: string } | undefined;
+
+export async function adicionarNota(
+  sugestaoId: string,
+  _prev: NotaState,
+  formData: FormData
+): Promise<NotaState> {
+  const session = await auth();
+  if (!session?.user?.id) return { erro: "Não autenticado" };
+  const texto = String(formData.get("texto") ?? "").trim();
+  if (!texto) return { erro: "Escreva a nota." };
+  if (texto.length > 2000) return { erro: "Nota muito longa (máx. 2000 caracteres)." };
+  const s = await prisma.gestorSugestao.findUnique({
+    where: { id: sugestaoId },
+    select: { clientId: true },
+  });
+  if (!s) return { erro: "Sugestão não encontrada." };
+  await prisma.gestorNota.create({
+    data: {
+      sugestaoId,
+      autorId: session.user.id,
+      texto,
+      geral: formData.get("geral") === "on",
+    },
+  });
+  revalidar(s.clientId);
+  return { ok: true };
+}
+
+export async function excluirNota(id: string) {
+  const session = await auth();
+  if (!session?.user) return;
+  const n = await prisma.gestorNota
+    .delete({ where: { id }, select: { sugestao: { select: { clientId: true } } } })
+    .catch(() => null);
+  revalidar(n?.sugestao.clientId);
+}
+
 export type ChaveState = { token?: string; error?: string } | undefined;
 
 // Gera a chave que a tarefa agendada usa para enviar as análises.
