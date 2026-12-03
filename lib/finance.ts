@@ -167,10 +167,11 @@ export function proximosVencimentos(
       }
     }
 
-    // Renovação de hospedagem/domínio (data específica; inclui recém-vencidas)
+    // Renovação de hospedagem/domínio (data específica). As já vencidas não
+    // entram aqui: vão para "Pagamentos atrasados" (renovacoesVencidas).
     if (c.dataRenovacao) {
       const emDias = diffDias(hoje, c.dataRenovacao);
-      if (emDias >= -7 && emDias <= dias) {
+      if (emDias >= 0 && emDias <= dias) {
         out.push({
           clientId: c.id,
           nome: c.nomeRazaoSocial,
@@ -183,5 +184,28 @@ export function proximosVencimentos(
     }
   }
 
+  return out.sort((a, b) => a.emDias - b.emDias);
+}
+
+// Renovações de hospedagem/domínio já vencidas e ainda não marcadas como
+// renovadas (o "Marcar renovado" empurra a data em +1 ano).
+export function renovacoesVencidas(
+  clients: FinanceClient[],
+  hoje: Date = new Date()
+): Vencimento[] {
+  const out: Vencimento[] = [];
+  for (const c of clients) {
+    if (!c.dataRenovacao) continue;
+    const emDias = diffDias(hoje, c.dataRenovacao);
+    if (emDias < 0)
+      out.push({
+        clientId: c.id,
+        nome: c.nomeRazaoSocial,
+        tipo: "RENOVACAO",
+        data: c.dataRenovacao,
+        valor: num(c.valorRenovacao),
+        emDias,
+      });
+  }
   return out.sort((a, b) => a.emDias - b.emDias);
 }
