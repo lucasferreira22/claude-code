@@ -24,17 +24,20 @@ export function mcpUrl(): string {
   );
 }
 
-// Permissões pedidas no login:
+// Permissões pedidas no login (pedido do dono):
 //  - leitura + escrita em clientes (cadastrar e ativar/desativar);
-//  - escrita em campanhas/anúncios, para o botão "Aplicar" do Gestor IA. O
-//    nome exato vem da lista que o próprio NoBreakAds publica
-//    (scopes_supported) e, se uma ação falhar por falta de permissão, do
-//    escopo que o servidor disser que falta (missing_scopes).
-// Automações não entram: o próprio NoBreakAds desliga e religa as automações
-// quando o cliente é desativado/reativado. NOBREAKADS_SCOPE substitui tudo.
+//  - escrita em campanhas/anúncios, para o botão "Aplicar" do Gestor IA;
+//  - escrita em automações e em conversas (WhatsApp).
+// Os nomes exatos vêm da lista que o próprio NoBreakAds publica
+// (scopes_supported) e, se uma ação falhar por falta de permissão, do escopo
+// que o servidor disser que falta (missing_scopes). NOBREAKADS_SCOPE
+// substitui tudo.
 export const ESCOPO_ESCRITA_CLIENTES = "mcp:write:clientes";
+// Nome confirmado pelo suporte do NoBreakAds: entra sempre.
+const ESCOPO_ESCRITA_AUTOMACOES = "mcp:write:automacoes";
 const ESCRITA_CAMPANHAS =
   /camp|anunc|\bads\b|adsmgr|gads|gerenc|trafeg|midia|google|meta/i;
+const ESCRITA_EXTRAS = /automa|convers|whats|mensag/i;
 
 export function escoposDeCampanha(disponiveis: string[] | undefined): string[] {
   return (disponiveis ?? []).filter(
@@ -42,10 +45,18 @@ export function escoposDeCampanha(disponiveis: string[] | undefined): string[] {
   );
 }
 
+function escoposExtras(disponiveis: string[] | undefined): string[] {
+  return (disponiveis ?? []).filter(
+    (s) => s.startsWith("mcp:write:") && ESCRITA_EXTRAS.test(s.slice("mcp:write:".length))
+  );
+}
+
 function escopoPedido(meta: Metadados, faltando: string[] = []): string {
   const env = process.env.NOBREAKADS_SCOPE?.trim();
-  const base = env ? env.split(/\s+/) : ["mcp:read", ESCOPO_ESCRITA_CLIENTES];
-  const extras = env ? [] : escoposDeCampanha(meta.scopes);
+  const base = env
+    ? env.split(/\s+/)
+    : ["mcp:read", ESCOPO_ESCRITA_CLIENTES, ESCOPO_ESCRITA_AUTOMACOES];
+  const extras = env ? [] : [...escoposDeCampanha(meta.scopes), ...escoposExtras(meta.scopes)];
   return [...new Set([...base, ...extras, ...faltando])].join(" ");
 }
 
