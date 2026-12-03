@@ -1,8 +1,13 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { LoginForm } from "./login-form";
 
-export default async function LoginPage() {
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: { senha?: string };
+}) {
   const session = await auth();
   if (session?.user) redirect("/painel");
 
@@ -22,8 +27,18 @@ export default async function LoginPage() {
           />
           <p className="text-sm text-text-secondary">CRM · Gestão de clientes</p>
         </div>
+        {searchParams.senha === "redefinida" && (
+          <p className="card mb-4 p-3 text-center text-sm text-status-success">
+            Senha redefinida. Entre com a nova senha.
+          </p>
+        )}
         <div className="card p-6">
           <LoginForm />
+          <p className="mt-4 text-center text-sm">
+            <Link href="/recuperar-senha" className="text-accent-primary hover:underline">
+              Esqueci minha senha
+            </Link>
+          </p>
         </div>
       </div>
     </main>

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { auth } from "@/auth";
 import { AlterarSenhaForm } from "@/components/alterar-senha-form";
 
@@ -16,6 +17,14 @@ export default async function ContaPage() {
           Alterar senha
         </h2>
         <AlterarSenhaForm />
+        <p className="mt-4 text-sm">
+          <Link
+            href={`/recuperar-senha?email=${encodeURIComponent(session?.user?.email ?? "")}`}
+            className="text-accent-primary hover:underline"
+          >
+            Esqueci a senha atual — receber um código por e-mail
+          </Link>
+        </p>
       </section>
     </div>
   );
