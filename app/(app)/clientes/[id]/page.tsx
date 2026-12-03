@@ -8,6 +8,7 @@ import { MetaMetrics } from "@/components/meta-metrics";
 import type { MetaPeriodo } from "@/lib/meta";
 import { nobreakadsConectado } from "@/lib/nobreakads-oauth";
 import { vincularNobreakAds } from "@/lib/actions/nobreakads";
+import { SugestaoCard } from "@/components/sugestao-card";
 import { NoteForm } from "@/components/note-form";
 import { DeleteButton } from "@/components/delete-button";
 import { StatusSelect } from "@/components/status-select";
@@ -69,7 +70,27 @@ export default async function ClienteDetailPage({
 
   if (!client) notFound();
 
-  const nbConectado = await nobreakadsConectado();
+  const [nbConectado, sugestoes] = await Promise.all([
+    nobreakadsConectado(),
+    prisma.gestorSugestao
+      .findMany({
+        where: { clientId: client.id, status: "PENDENTE" },
+        orderBy: [{ prioridade: "asc" }, { criadoEm: "desc" }],
+        select: {
+          id: true,
+          clientId: true,
+          clienteNome: true,
+          plataforma: true,
+          prioridade: true,
+          categoria: true,
+          titulo: true,
+          detalhe: true,
+          status: true,
+          resolvidoEm: true,
+        },
+      })
+      .catch(() => []),
+  ]);
 
   // Demandas pendentes do cliente no Todoist (null = integração off/erro).
   const demandas = await getDemandasDoCliente(client.nomeRazaoSocial);
@@ -265,6 +286,25 @@ export default async function ClienteDetailPage({
               adAccountId={client.metaAdAccountId}
               periodo={metaPeriodo}
             />
+          )}
+
+          {/* Sugestões pendentes do gestor de tráfego IA */}
+          {sugestoes.length > 0 && (
+            <section className="card p-6">
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <h2 className="text-sm font-semibold uppercase tracking-wide text-text-secondary">
+                  Sugestões do gestor IA
+                </h2>
+                <Link href="/gestor-ia" className="text-sm text-accent-primary hover:underline">
+                  Ver todas
+                </Link>
+              </div>
+              <ul className="space-y-3">
+                {sugestoes.map((s) => (
+                  <SugestaoCard key={s.id} s={s} mostrarCliente={false} />
+                ))}
+              </ul>
+            </section>
           )}
 
           {/* Vínculo com o NoBreakAds (só recorrentes) */}

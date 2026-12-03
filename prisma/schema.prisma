@@ -146,6 +146,7 @@ model Client {
   statusHistory   ClientStatusHistory[]
   pagamentos      Payment[]
   cobrancasAvulsas CustomCharge[]
+  sugestoesGestor  GestorSugestao[]
 
   @@index([tipoRelacao])
   @@index([stageId])
@@ -352,4 +353,57 @@ model Integracao {
   atualizadoEm   DateTime  @updatedAt
 
   @@map("integracoes")
+}
+
+// ---------------------------------------------------------------------------
+// Gestor de tráfego IA — análises enviadas pela tarefa agendada (2x/semana)
+// via POST /api/gestor-ia/analises. Cada análise traz sugestões por cliente.
+// ---------------------------------------------------------------------------
+enum PrioridadeSugestao {
+  ALTA
+  MEDIA
+  BAIXA
+}
+
+enum StatusSugestao {
+  PENDENTE
+  FEITA
+  DESCARTADA
+  SUBSTITUIDA // havia sugestão pendente e chegou uma análise mais nova
+}
+
+model GestorAnalise {
+  id        String           @id @default(cuid())
+  // Identificador da rodada (evita duplicar se o envio for repetido)
+  rodadaId  String           @unique
+  resumo    String?
+  rodadaEm  DateTime         @default(now())
+  criadoEm  DateTime         @default(now())
+  sugestoes GestorSugestao[]
+
+  @@map("gestor_analises")
+}
+
+model GestorSugestao {
+  id             String             @id @default(cuid())
+  analise        GestorAnalise      @relation(fields: [analiseId], references: [id], onDelete: Cascade)
+  analiseId      String
+  // Cliente do CRM (casado pelo id do NoBreakAds ou pelo nome). Null = não achou.
+  client         Client?            @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  clientId       String?
+  clienteNome    String
+  plataforma     String             // META | GOOGLE | GERAL
+  prioridade     PrioridadeSugestao @default(MEDIA)
+  categoria      String             // CRIATIVO | CAMPANHA | TERMOS | ORCAMENTO | ALERTA | PARADO | OUTRO
+  titulo         String
+  detalhe        String?
+  status         StatusSugestao     @default(PENDENTE)
+  resolvidoEm    DateTime?
+  resolvidoPorId String?
+  criadoEm       DateTime           @default(now())
+
+  @@index([clientId, status])
+  @@index([analiseId])
+  @@index([status])
+  @@map("gestor_sugestoes")
 }
