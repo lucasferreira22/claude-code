@@ -1,24 +1,14 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
-import { statusChaveGestor } from "@/lib/gestor-ia";
+import { selectSugestao, statusChaveGestor } from "@/lib/gestor-ia";
 import { SugestaoCard, type SugestaoView } from "@/components/sugestao-card";
 import { GestorChave } from "@/components/gestor-chave";
 import { formatDateTime } from "@/lib/labels";
 
 const ORDEM_PRIORIDADE = { ALTA: 0, MEDIA: 1, BAIXA: 2 } as const;
 
-const selectSugestao = {
-  id: true,
-  clientId: true,
-  clienteNome: true,
-  plataforma: true,
-  prioridade: true,
-  categoria: true,
-  titulo: true,
-  detalhe: true,
-  status: true,
-  resolvidoEm: true,
-} as const;
+// O botão Aplicar (server action) pode esperar o Google concluir a alteração.
+export const maxDuration = 60;
 
 export default async function GestorIaPage({
   searchParams,
@@ -70,8 +60,8 @@ export default async function GestorIaPage({
         <h1 className="text-2xl font-bold">Gestor IA</h1>
         <p className="text-sm text-text-secondary">
           Sugestões de otimização das campanhas e criativos, enviadas pelo gestor
-          de tráfego IA (segunda e quinta de manhã). Só sugere — nada é alterado
-          nas contas.
+          de tráfego IA a cada 15 dias (dias 1 e 16). O gestor só sugere: nada muda
+          nas contas sem você clicar em Aplicar e confirmar a prévia.
         </p>
       </div>
 

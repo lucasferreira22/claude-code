@@ -61,6 +61,52 @@ export const CATEGORIAS = [
   "OUTRO",
 ] as const;
 
+// Ação executável que acompanha a sugestão. Só três tipos, com ids numéricos
+// das plataformas e o id do vínculo da conta no NoBreakAds.
+const idNum = z.string().trim().regex(/^\d{1,30}$/);
+const base = {
+  accountId: z.string().trim().min(1).max(64),
+  objetoId: idNum,
+  objetoNome: z.string().trim().max(200).optional(),
+};
+export const acaoSchema = z.discriminatedUnion("tipo", [
+  z.object({
+    tipo: z.literal("PAUSAR"),
+    plataforma: z.enum(["META", "GOOGLE"]),
+    nivel: z.enum(["campaign", "adset", "ad", "ad_group"]),
+    ...base,
+  }),
+  z.object({
+    tipo: z.literal("ATIVAR"),
+    plataforma: z.enum(["META", "GOOGLE"]),
+    nivel: z.enum(["campaign", "adset", "ad", "ad_group"]),
+    ...base,
+  }),
+  z.object({
+    tipo: z.literal("ORCAMENTO"),
+    plataforma: z.enum(["META", "GOOGLE"]),
+    nivel: z.enum(["campaign", "adset"]),
+    novoOrcamentoDiarioCentavos: z.number().int().positive().max(100_000_00),
+    ...base,
+  }),
+  z.object({
+    tipo: z.literal("NEGATIVAR"),
+    plataforma: z.literal("GOOGLE"),
+    nivel: z.enum(["campaign", "ad_group"]),
+    termos: z
+      .array(
+        z.object({
+          texto: z.string().trim().min(1).max(80),
+          correspondencia: z.enum(["EXACT", "PHRASE", "BROAD"]).default("EXACT"),
+        })
+      )
+      .min(1)
+      .max(20),
+    ...base,
+  }),
+]);
+export type Acao = z.infer<typeof acaoSchema>;
+
 export const analiseSchema = z.object({
   rodadaId: z.string().trim().min(1).max(120),
   rodadaEm: z.string().datetime({ offset: true }).optional(),
@@ -75,6 +121,8 @@ export const analiseSchema = z.object({
         categoria: z.enum(CATEGORIAS).catch("OUTRO"),
         titulo: z.string().trim().min(1).max(300),
         detalhe: z.string().trim().max(3000).optional(),
+        // Ação malformada é descartada sem derrubar a sugestão.
+        acao: acaoSchema.optional().catch(undefined),
       })
     )
     .max(300),
@@ -119,6 +167,7 @@ export async function registrarAnalise(dados: AnaliseEntrada) {
       categoria: s.categoria,
       titulo: s.titulo,
       detalhe: s.detalhe || null,
+      acao: (s.acao ?? undefined) as Prisma.InputJsonValue | undefined,
     };
   });
 
@@ -150,4 +199,44 @@ export async function registrarAnalise(dados: AnaliseEntrada) {
     duplicada: false,
     semCliente: [...semCliente],
   };
+}
+
+// Campos que as telas usam para mostrar uma sugestão.
+export const selectSugestao = {
+  id: true,
+  clientId: true,
+  clienteNome: true,
+  plataforma: true,
+  prioridade: true,
+  categoria: true,
+  titulo: true,
+  detalhe: true,
+  status: true,
+  resolvidoEm: true,
+  acao: true,
+  execucao: true,
+  aplicadaEm: true,
+} as const;
+
+// Texto curto do botão/ação, sem consultar a plataforma.
+export function descreverAcao(a: Acao): string {
+  const alvo = a.objetoNome ? ` "${a.objetoNome}"` : "";
+  const nivel: Record<string, string> = {
+    campaign: "campanha",
+    adset: "conjunto",
+    ad: "anúncio",
+    ad_group: "grupo de anúncios",
+  };
+  const n = nivel[a.nivel] ?? a.nivel;
+  const fem = a.nivel === "campaign";
+  switch (a.tipo) {
+    case "PAUSAR":
+      return `Pausar ${n}${alvo}`;
+    case "ATIVAR":
+      return `Ativar ${n}${alvo}`;
+    case "ORCAMENTO":
+      return `Orçamento diário ${fem ? "da" : "do"} ${n}${alvo} para ${(a.novoOrcamentoDiarioCentavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`;
+    case "NEGATIVAR":
+      return `Negativar ${a.termos.length === 1 ? `"${a.termos[0].texto}"` : `${a.termos.length} termos`} ${fem ? "na" : "no"} ${n}${alvo}`;
+  }
 }

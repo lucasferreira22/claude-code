@@ -401,6 +401,13 @@ model GestorSugestao {
   status         StatusSugestao     @default(PENDENTE)
   resolvidoEm    DateTime?
   resolvidoPorId String?
+  // Ação executável (pausar/ativar, orçamento, negativar) preparada pelo
+  // gestor IA. Só é aplicada quando o usuário clica em Aplicar e confirma.
+  acao           Json?
+  // Prévia (tokens do NoBreakAds) e resultado da aplicação.
+  execucao       Json?
+  aplicadaEm     DateTime?
+  aplicadaPorId  String?
   criadoEm       DateTime           @default(now())
 
   @@index([clientId, status])

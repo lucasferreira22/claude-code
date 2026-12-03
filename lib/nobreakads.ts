@@ -46,7 +46,7 @@ export function limparMarcadores(s: string): string {
   return s.replace(/⟦\/?untrusted_data⟧/g, "");
 }
 
-class SessaoMcp {
+export class SessaoMcp {
   private sessionId: string | null = null;
   private proximoId = 1;
 
@@ -55,7 +55,7 @@ class SessaoMcp {
     private readonly token: string
   ) {}
 
-  private async post(corpo: object): Promise<Response> {
+  private async post(corpo: object, timeoutMs = TIMEOUT_MS): Promise<Response> {
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
@@ -68,13 +68,13 @@ class SessaoMcp {
       headers,
       body: JSON.stringify(corpo),
       cache: "no-store",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   }
 
-  private async rpc(method: string, params: object): Promise<unknown> {
+  private async rpc(method: string, params: object, timeoutMs?: number): Promise<unknown> {
     const id = this.proximoId++;
-    const res = await this.post({ jsonrpc: "2.0", id, method, params });
+    const res = await this.post({ jsonrpc: "2.0", id, method, params }, timeoutMs);
 
     const sid = res.headers.get("mcp-session-id");
     if (sid) this.sessionId = sid;
@@ -139,11 +139,12 @@ class SessaoMcp {
 
   // Chama uma tool e devolve o conteúdo de texto já convertido de JSON quando
   // possível. Erro da tool (isError) vira exceção com a mensagem dela.
-  async chamar<T = unknown>(nome: string, args: object): Promise<T> {
-    const result = (await this.rpc("tools/call", {
-      name: nome,
-      arguments: args,
-    })) as {
+  async chamar<T = unknown>(nome: string, args: object, timeoutMs?: number): Promise<T> {
+    const result = (await this.rpc(
+      "tools/call",
+      { name: nome, arguments: args },
+      timeoutMs
+    )) as {
       content?: { type: string; text?: string }[];
       structuredContent?: unknown;
       isError?: boolean;
@@ -168,7 +169,7 @@ class SessaoMcp {
   }
 }
 
-async function abrirSessao(): Promise<SessaoMcp> {
+export async function abrirSessao(): Promise<SessaoMcp> {
   const token = await obterAccessToken();
   if (!token) throw new Error("NoBreakAds não conectado (Integrações → Conectar)");
   try {
