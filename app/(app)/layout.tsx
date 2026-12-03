@@ -50,9 +50,13 @@ export default async function AppLayout({
         <div className="sidebar-footer flex flex-wrap items-center gap-3 border-t border-border-default px-4 py-3">
           <ThemeToggle />
           <PrivacyToggle />
-          <span className="sidebar-label hidden truncate text-sm text-text-secondary sm:inline">
+          <Link
+            href="/conta"
+            title="Minha conta (alterar senha)"
+            className="sidebar-label hidden truncate text-sm text-text-secondary hover:text-text-primary hover:underline sm:inline"
+          >
             {session.user.name ?? session.user.email}
-          </span>
+          </Link>
           <LogoutButton />
         </div>
       </aside>
