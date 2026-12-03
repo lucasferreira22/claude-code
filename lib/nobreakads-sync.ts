@@ -6,6 +6,7 @@
 // Nunca quebra o fluxo do CRM: falhas viram uma nota no histórico do cliente.
 import { prisma } from "@/lib/prisma";
 import { normalizePhoneBR } from "@/lib/whatsapp";
+import { podeEscreverClientes } from "@/lib/nobreakads-oauth";
 import {
   buscarClientesNb,
   criarClienteNb,
@@ -23,6 +24,13 @@ async function registrar(clientId: string, conteudo: string) {
   } catch {
     // nota é só informativa
   }
+}
+
+// A conexão atual não tem permissão de escrita em clientes.
+async function semPermissao(clientId: string, acao: string): Promise<ResultadoSync> {
+  const mensagem = `Não foi possível ${acao} no NoBreakAds: a conexão está só com leitura. Clique em Reconectar em Integrações e aprove a escrita em clientes.`;
+  await registrar(clientId, mensagem);
+  return { ok: false, mensagem };
 }
 
 function erroMsg(e: unknown): string {
@@ -87,6 +95,7 @@ export async function sincronizarCadastro(clientId: string): Promise<ResultadoSy
     select: { categoria: true },
   });
   if (!c || c.categoria !== "RECORRENTE") return null;
+  if (!(await podeEscreverClientes())) return semPermissao(clientId, "cadastrar");
 
   try {
     const r = await resolverVinculo(clientId, true);
@@ -135,6 +144,8 @@ export async function sincronizarEtapa(
     !nova?.pausaNobreakAds &&
     Boolean(nova?.contaComoAtivo);
   if (!pausar && !reativar) return null;
+  if (!(await podeEscreverClientes()))
+    return semPermissao(clientId, pausar ? "desativar" : "reativar");
 
   try {
     // Ao reativar, cadastra se ainda não existir lá; ao pausar, só vincula.

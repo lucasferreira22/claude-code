@@ -36,6 +36,21 @@ export function NobreakAdsTeste() {
       </form>
       {state?.ok && <p className="text-sm text-status-success">{state.ok}</p>}
       {state?.error && <p className="text-sm text-status-error">{state.error}</p>}
+      {v?.ferramentas != null && (
+        <p className="text-sm text-text-secondary">
+          {v.ferramentas} ferramentas liberadas para este acesso.{" "}
+          {v.escritaDisponivel && v.escritaDisponivel.length === 2 ? (
+            <span className="text-status-success">
+              Cadastro e ativação/desativação de clientes: liberados.
+            </span>
+          ) : (
+            <span className="text-status-warning">
+              Cadastro e ativação/desativação de clientes: não liberados (reconecte
+              aprovando a escrita em clientes).
+            </span>
+          )}
+        </p>
+      )}
       {v && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Kpi label="Clientes ativos" valor={v.totalClients} />
