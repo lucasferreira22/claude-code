@@ -24,11 +24,24 @@ export function mcpUrl(): string {
   );
 }
 
-// Permissões pedidas no login. O NoBreakAds orienta começar só com leitura
-// (mcp:read); cadastrar/pausar clientes exige o escopo de escrita — configure
-// NOBREAKADS_SCOPE (ex.: "mcp:read mcp:write") e clique em Reconectar.
+// Permissões pedidas no login: leitura + escrita em clientes (cadastrar e
+// ativar/desativar). Automações não entram: o próprio NoBreakAds desliga e
+// religa as automações quando o cliente é desativado/reativado.
+// NOBREAKADS_SCOPE substitui, se precisar.
+export const ESCOPO_ESCRITA_CLIENTES = "mcp:write:clientes";
 function escopoPedido(): string {
-  return process.env.NOBREAKADS_SCOPE?.trim() || "mcp:read";
+  return process.env.NOBREAKADS_SCOPE?.trim() || `mcp:read ${ESCOPO_ESCRITA_CLIENTES}`;
+}
+
+// O CRM pode cadastrar/pausar clientes lá? Usa o escopo devolvido na troca
+// do código. Sem informação de escopo (token fixo), tenta e deixa o servidor
+// decidir.
+export async function podeEscreverClientes(): Promise<boolean> {
+  const st = await statusConexao();
+  if (!st.conectado) return false;
+  if (!st.escopo) return true;
+  const escopos = st.escopo.split(/\s+/);
+  return escopos.includes(ESCOPO_ESCRITA_CLIENTES) || escopos.includes("mcp:write");
 }
 
 export type Metadados = {

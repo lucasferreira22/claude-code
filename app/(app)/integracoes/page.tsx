@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { statusConexao } from "@/lib/nobreakads-oauth";
+import { podeEscreverClientes, statusConexao } from "@/lib/nobreakads-oauth";
 import { redirectUriDe } from "@/lib/nobreakads-redirect";
 import { desconectarNobreakAds } from "@/lib/actions/integracoes";
 import { NobreakAdsTeste } from "@/components/nobreakads-teste";
@@ -11,6 +11,7 @@ export default async function IntegracoesPage({
   searchParams: { ok?: string; erro?: string };
 }) {
   const status = await statusConexao();
+  const podeEscrever = await podeEscreverClientes();
 
   // URL de retorno (redirect_uri) deste ambiente — é o que o suporte pede.
   const h = headers();
@@ -58,6 +59,13 @@ export default async function IntegracoesPage({
                 Conectado em {formatDateTime(status.conectadoEm)}. O acesso é
                 renovado automaticamente.
                 {status.escopo && <> Permissões: {status.escopo}.</>}
+              </p>
+            )}
+            {status.conectado && status.via === "oauth" && !podeEscrever && (
+              <p className="mt-1 text-xs text-status-warning">
+                Conexão só de leitura: o cadastro e a pausa automáticos de clientes
+                estão desligados. Clique em Reconectar e aprove a escrita em
+                clientes.
               </p>
             )}
           </div>

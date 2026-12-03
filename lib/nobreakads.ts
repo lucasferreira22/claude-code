@@ -123,6 +123,20 @@ class SessaoMcp {
     await res.body?.cancel().catch(() => {});
   }
 
+  async listarFerramentas(): Promise<string[]> {
+    const nomes: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const r = (await this.rpc("tools/list", cursor ? { cursor } : {})) as {
+        tools?: { name: string }[];
+        nextCursor?: string;
+      };
+      for (const t of r?.tools ?? []) nomes.push(t.name);
+      cursor = r?.nextCursor;
+    } while (cursor && nomes.length < 2000);
+    return nomes;
+  }
+
   // Chama uma tool e devolve o conteúdo de texto já convertido de JSON quando
   // possível. Erro da tool (isError) vira exceção com a mensagem dela.
   async chamar<T = unknown>(nome: string, args: object): Promise<T> {
@@ -177,12 +191,29 @@ export type VisaoAgencia = {
   activeAutomations?: number;
   successRate?: number;
   automationsExecuted?: { last7Days?: number; last30Days?: number };
+  // Preenchidos pelo teste de conexão (tools/list com o token atual)
+  ferramentas?: number;
+  escritaDisponivel?: string[];
 };
 
-// Teste da conexão (botão em Integrações): visão geral da agência.
+// Ferramentas que o CRM usa para cadastrar e pausar clientes.
+export const FERRAMENTAS_ESCRITA = ["create_client", "set_client_active"] as const;
+
+// Teste da conexão (botão em Integrações): visão geral da agência + quais
+// ferramentas o token atual enxerga (confirma o acesso antes de alterar dados).
 export async function testarConexaoNb(): Promise<VisaoAgencia> {
   const s = await abrirSessao();
-  return (await s.chamar<VisaoAgencia>("get_agency_overview", {})) ?? {};
+  const visao = (await s.chamar<VisaoAgencia>("get_agency_overview", {})) ?? {};
+  try {
+    const nomes = await s.listarFerramentas();
+    return {
+      ...visao,
+      ferramentas: nomes.length,
+      escritaDisponivel: FERRAMENTAS_ESCRITA.filter((f) => nomes.includes(f)),
+    };
+  } catch {
+    return visao;
+  }
 }
 
 // ---------------------------------------------------------------------------
