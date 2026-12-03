@@ -1,5 +1,9 @@
 import { headers } from "next/headers";
-import { podeEscreverClientes, statusConexao } from "@/lib/nobreakads-oauth";
+import {
+  podeAlterarCampanhas,
+  podeEscreverClientes,
+  statusConexao,
+} from "@/lib/nobreakads-oauth";
 import { redirectUriDe } from "@/lib/nobreakads-redirect";
 import { desconectarNobreakAds } from "@/lib/actions/integracoes";
 import { NobreakAdsTeste } from "@/components/nobreakads-teste";
@@ -12,6 +16,7 @@ export default async function IntegracoesPage({
 }) {
   const status = await statusConexao();
   const podeEscrever = await podeEscreverClientes();
+  const campanhas = await podeAlterarCampanhas();
 
   // URL de retorno (redirect_uri) deste ambiente — é o que o suporte pede.
   const h = headers();
@@ -68,6 +73,25 @@ export default async function IntegracoesPage({
                 clientes.
               </p>
             )}
+            {status.conectado && status.via === "oauth" && campanhas === true && (
+              <p className="mt-1 text-xs text-status-success">
+                Alterar campanhas (botão Aplicar do Gestor IA): liberado.
+              </p>
+            )}
+            {status.conectado && status.via === "oauth" && campanhas !== true && (
+              <p className="mt-1 text-xs text-status-warning">
+                Alterar campanhas (botão Aplicar do Gestor IA):{" "}
+                {campanhas === false ? "não liberado" : "não confirmado"}. Clique em
+                Reconectar: o CRM pede a permissão de campanhas e você aprova na
+                tela do NoBreakAds.
+                {status.faltando?.length ? <> Permissão que falta: {status.faltando.join(", ")}.</> : null}
+              </p>
+            )}
+            {status.conectado && status.disponiveis?.length ? (
+              <p className="mt-1 text-xs text-text-muted">
+                Permissões que o NoBreakAds oferece: {status.disponiveis.join(", ")}.
+              </p>
+            ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {status.via === "oauth" && (
