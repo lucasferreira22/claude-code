@@ -85,6 +85,32 @@ export function faturamentoAvulsasPorTipo(
   return out;
 }
 
+// Clientes com cobrança avulsa vencendo no mês, por tipo (para a contagem da
+// quebra por categoria bater com o valor).
+export function clientesAvulsasPorTipo(
+  charges: (ChargeOccurrenceInput & { clientId: string })[],
+  competencia: string = currentCompetencia()
+): { PONTUAL: Set<string>; RECORRENTE: Set<string> } {
+  const out = { PONTUAL: new Set<string>(), RECORRENTE: new Set<string>() };
+  for (const c of charges) if (venceEm(c, competencia)) out[c.tipo].add(c.clientId);
+  return out;
+}
+
+// Contagem de clientes por linha da quebra por categoria: quem fatura pelo
+// cadastro/cobrança mensal + quem tem cobrança avulsa do tipo no mês.
+export function contagemPorCategoria(
+  idsPorCategoria: Record<"RECORRENTE" | "PONTUAL" | "HOSPEDAGEM", Set<string>>,
+  charges: (ChargeOccurrenceInput & { clientId: string })[],
+  competencia: string = currentCompetencia()
+): Record<"RECORRENTE" | "PONTUAL" | "HOSPEDAGEM", number> {
+  const av = clientesAvulsasPorTipo(charges, competencia);
+  return {
+    RECORRENTE: new Set([...idsPorCategoria.RECORRENTE, ...av.RECORRENTE]).size,
+    PONTUAL: new Set([...idsPorCategoria.PONTUAL, ...av.PONTUAL]).size,
+    HOSPEDAGEM: idsPorCategoria.HOSPEDAGEM.size,
+  };
+}
+
 // Custo das cobranças avulsas que vencem numa competência (espelha o cálculo
 // do faturamento, para o lucro sair coerente).
 export function custoAvulsasDoMes(

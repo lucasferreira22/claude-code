@@ -39,6 +39,8 @@ export type FinanceSummary = {
   lucro: number; // faturamento - custo
   totalClientes: number;
   porCategoria: Record<Categoria, { count: number; faturamento: number }>;
+  // Ids dos clientes que faturam em cada linha (para somar com as avulsas).
+  idsPorCategoria: Record<Categoria, Set<string>>;
 };
 
 function emptyPorCategoria(): Record<Categoria, { count: number; faturamento: number }> {
@@ -67,6 +69,11 @@ export function summarize(
   cobrancasPorCliente?: Map<string, number>
 ): FinanceSummary {
   const porCategoria = emptyPorCategoria();
+  const idsPorCategoria = {
+    RECORRENTE: new Set<string>(),
+    PONTUAL: new Set<string>(),
+    HOSPEDAGEM: new Set<string>(),
+  } as Record<Categoria, Set<string>>;
   let faturamentoMensal = 0;
   let custoMensal = 0;
 
@@ -80,10 +87,12 @@ export function summarize(
 
     const v = cobrado ?? num(c.valorMensal) ?? 0;
     const hosp = hospedagemMensal(c);
-    // Hospedagem conta quem paga hospedagem (inclui recorrentes com o add-on);
-    // as demais categorias contam os clientes delas que faturam no mês.
-    if (c.categoria !== "HOSPEDAGEM") porCategoria[c.categoria].count++;
-    if (hosp > 0 || c.categoria === "HOSPEDAGEM") porCategoria.HOSPEDAGEM.count++;
+    // Recorrente: cliente ativo (ou cobrado no mês). Pontual: só se tem valor
+    // no mês (pontual parado numa etapa ativa, sem cobrança, não fatura).
+    // Hospedagem: quem paga hospedagem (inclui recorrentes com o add-on).
+    if (c.categoria === "RECORRENTE") idsPorCategoria.RECORRENTE.add(c.id);
+    if (c.categoria === "PONTUAL" && v > 0) idsPorCategoria.PONTUAL.add(c.id);
+    if (hosp > 0 || c.categoria === "HOSPEDAGEM") idsPorCategoria.HOSPEDAGEM.add(c.id);
     faturamentoMensal += v + hosp;
     // Mensalidade entra na categoria do cliente; a hospedagem rateada entra
     // sempre na linha "Hospedagem" (é receita de hospedagem).
@@ -92,12 +101,16 @@ export function summarize(
     custoMensal += num(c.custoMensal) ?? 0;
   }
 
+  for (const cat of Object.keys(idsPorCategoria) as Categoria[])
+    porCategoria[cat].count = idsPorCategoria[cat].size;
+
   return {
     faturamentoMensal,
     custoMensal,
     lucro: faturamentoMensal - custoMensal,
     totalClientes: clients.length,
     porCategoria,
+    idsPorCategoria,
   };
 }
 

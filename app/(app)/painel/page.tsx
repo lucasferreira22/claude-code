@@ -9,6 +9,7 @@ import {
 import {
   faturamentoAvulsasDoMes,
   faturamentoAvulsasPorTipo,
+  contagemPorCategoria,
   custoAvulsasDoMes,
   venceEm,
   diaVencimentoDe,
@@ -220,6 +221,7 @@ export default async function PainelPage() {
     prisma.customCharge.findMany({
       where: { ativo: true },
       select: {
+        clientId: true,
         valor: true,
         custo: true,
         tipo: true,
@@ -438,9 +440,10 @@ export default async function PainelPage() {
   // entram na linha correspondente ao seu tipo (pontual/recorrente), para a
   // quebra bater com o faturamento total.
   const avulsasPorTipo = faturamentoAvulsasPorTipo(avulsas, competencia);
+  const contagem = contagemPorCategoria(resumo.idsPorCategoria, avulsas, competencia);
   const barData = CATEGORIA_ORDER.map((c) => ({
     label: CATEGORIA_LABELS[c],
-    count: resumo.porCategoria[c].count,
+    count: contagem[c],
     revenue:
       resumo.porCategoria[c].faturamento +
       (c === "PONTUAL"

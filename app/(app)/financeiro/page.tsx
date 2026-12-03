@@ -9,6 +9,7 @@ import {
 import {
   faturamentoAvulsasDoMes,
   faturamentoAvulsasPorTipo,
+  contagemPorCategoria,
   custoAvulsasDoMes,
   venceEm,
 } from "@/lib/custom-charges";
@@ -58,6 +59,7 @@ export default async function FinanceiroPage({
     prisma.customCharge.findMany({
       where: { ativo: true },
       select: {
+        clientId: true,
         valor: true,
         custo: true,
         tipo: true,
@@ -99,6 +101,7 @@ export default async function FinanceiroPage({
   // Avulsas do mês entram na quebra por categoria conforme o tipo, para a
   // soma das linhas bater com o faturamento total.
   const avulsasPorTipo = faturamentoAvulsasPorTipo(avulsas, competencia);
+  const contagem = contagemPorCategoria(resumo.idsPorCategoria, avulsas, competencia);
   const faturamentoDaCategoria = (cat: (typeof CATEGORIA_ORDER)[number]) =>
     resumo.porCategoria[cat].faturamento +
     (cat === "PONTUAL"
@@ -261,7 +264,7 @@ export default async function FinanceiroPage({
               <span className={`badge ${CATEGORIA_BADGE[cat]}`}>
                 {CATEGORIA_LABELS[cat]}
                 <span className="ml-1 text-text-secondary">
-                  ({resumo.porCategoria[cat].count})
+                  ({contagem[cat]})
                 </span>
               </span>
               <span className="sensivel font-medium text-text-primary">
