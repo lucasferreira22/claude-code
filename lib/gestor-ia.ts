@@ -3,7 +3,7 @@
 // (tela Gestor IA); no banco fica só o hash SHA-256 dela.
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import { z } from "zod";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { normalizarNome } from "@/lib/nobreakads";
 
@@ -319,4 +319,70 @@ export async function listarAprendizados() {
       sugestao: d.titulo,
     })),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Ações para sugestões que vieram sem ação (ex.: análises anteriores ao botão
+// Aplicar). Só acrescenta a ação: aplicar continua sendo clique + confirmação
+// do usuário no CRM.
+// ---------------------------------------------------------------------------
+export async function listarPendentesParaAcao() {
+  const s = await prisma.gestorSugestao.findMany({
+    where: { status: "PENDENTE" },
+    orderBy: [{ clienteNome: "asc" }, { criadoEm: "asc" }],
+    select: {
+      id: true,
+      clienteNome: true,
+      plataforma: true,
+      categoria: true,
+      prioridade: true,
+      titulo: true,
+      detalhe: true,
+      acao: true,
+      criadoEm: true,
+      client: { select: { nobreakAdsClientId: true } },
+    },
+  });
+  return s.map((x) => ({
+    id: x.id,
+    cliente: x.clienteNome,
+    nobreakadsClientId: x.client?.nobreakAdsClientId ?? null,
+    plataforma: x.plataforma,
+    categoria: x.categoria,
+    prioridade: x.prioridade,
+    titulo: x.titulo,
+    detalhe: x.detalhe,
+    temAcao: x.acao !== null,
+    criadoEm: x.criadoEm.toISOString(),
+  }));
+}
+
+export const acoesSchema = z.object({
+  itens: z
+    .array(z.object({ id: z.string().trim().min(1).max(64), acao: acaoSchema }))
+    .min(1)
+    .max(100),
+});
+
+// Grava a ação só em sugestão PENDENTE que ainda não tem ação e nunca foi
+// preparada/aplicada (não sobrescreve nada).
+export async function acrescentarAcoes(itens: z.infer<typeof acoesSchema>["itens"]) {
+  const resultado: { id: string; ok: boolean; motivo?: string }[] = [];
+  for (const i of itens) {
+    const r = await prisma.gestorSugestao.updateMany({
+      where: {
+        id: i.id,
+        status: "PENDENTE",
+        acao: { equals: Prisma.DbNull },
+        execucao: { equals: Prisma.DbNull },
+      },
+      data: { acao: i.acao as Prisma.InputJsonValue },
+    });
+    resultado.push(
+      r.count === 1
+        ? { id: i.id, ok: true }
+        : { id: i.id, ok: false, motivo: "não encontrada, não pendente ou já tem ação" }
+    );
+  }
+  return resultado;
 }
