@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { selectSugestao, statusChaveGestor } from "@/lib/gestor-ia";
 import { SugestaoCard, type SugestaoView } from "@/components/sugestao-card";
 import { GestorChave } from "@/components/gestor-chave";
+import { OrdemEstavel } from "@/components/ordem-estavel";
 import { excluirNota } from "@/lib/actions/gestor-ia";
 import { formatDateTime } from "@/lib/labels";
 
@@ -187,34 +188,38 @@ export default async function GestorIaPage({
               : "Nenhuma análise recebida ainda. A próxima chega no dia 1 ou 16, de manhã."}
           </div>
         ) : (
-          <div className="space-y-4">
-            {listaGrupos.map((itens) => (
-              <section key={itens[0].clientId ?? itens[0].clienteNome} className="card p-5">
-                <h2 className="mb-3 text-base font-semibold">
-                  {itens[0].clientId ? (
-                    <Link
-                      href={`/clientes/${itens[0].clientId}`}
-                      className="text-accent-primary hover:underline"
-                    >
-                      {itens[0].clienteNome}
-                    </Link>
-                  ) : (
-                    <>
-                      {itens[0].clienteNome}{" "}
-                      <span className="text-xs font-normal text-text-muted">
-                        (não encontrado no CRM)
-                      </span>
-                    </>
-                  )}
-                </h2>
-                <ul className="space-y-3">
-                  {itens.map((s) => (
-                    <SugestaoCard key={s.id} s={s} mostrarCliente={false} />
-                  ))}
-                </ul>
-              </section>
-            ))}
-          </div>
+          <OrdemEstavel
+            className="space-y-4"
+            itens={listaGrupos.map((itens) => ({
+              chave: itens[0].clientId ?? `nome:${itens[0].clienteNome}`,
+              conteudo: (
+                <section className="card p-5">
+                  <h2 className="mb-3 text-base font-semibold">
+                    {itens[0].clientId ? (
+                      <Link
+                        href={`/clientes/${itens[0].clientId}`}
+                        className="text-accent-primary hover:underline"
+                      >
+                        {itens[0].clienteNome}
+                      </Link>
+                    ) : (
+                      <>
+                        {itens[0].clienteNome}{" "}
+                        <span className="text-xs font-normal text-text-muted">
+                          (não encontrado no CRM)
+                        </span>
+                      </>
+                    )}
+                  </h2>
+                  <ul className="space-y-3">
+                    {itens.map((s) => (
+                      <SugestaoCard key={s.id} s={s} mostrarCliente={false} />
+                    ))}
+                  </ul>
+                </section>
+              ),
+            }))}
+          />
         )
       ) : historico.length === 0 ? (
         <div className="card p-10 text-center text-text-secondary">
