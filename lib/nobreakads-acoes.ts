@@ -10,7 +10,7 @@
 //         gads_commit_change_set (+ gads_get_commit_progress se demorar).
 import { randomUUID } from "crypto";
 import { abrirSessao, type SessaoMcp } from "@/lib/nobreakads";
-import type { Acao } from "@/lib/gestor-ia";
+import { alvosDe, type Acao, type Alvo } from "@/lib/gestor-ia";
 
 // Trava de segurança: um clique não sobe orçamento mais de 30% nem corta
 // mais da metade.
@@ -33,18 +33,13 @@ export type Preparo = {
 const brl = (centavos: number) =>
   (centavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
-const NIVEL_META: Record<string, string> = { campaign: "campanha", adset: "conjunto", ad: "anúncio" };
-const NIVEL_GOOGLE: Record<string, string> = {
-  campaign: "campanha",
-  ad_group: "grupo de anúncios",
-  ad: "anúncio",
+const NIVEL: Record<string, [string, string]> = {
+  campaign: ["campanha", "campanhas"],
+  adset: ["conjunto", "conjuntos"],
+  ad: ["anúncio", "anúncios"],
+  ad_group: ["grupo de anúncios", "grupos de anúncios"],
 };
-
-function nomeObjeto(acao: Acao, nomeLido?: string | null) {
-  const nivel = (acao.plataforma === "META" ? NIVEL_META : NIVEL_GOOGLE)[acao.nivel] ?? acao.nivel;
-  const nome = nomeLido || acao.objetoNome || acao.objetoId;
-  return `${nivel} "${nome}"`;
-}
+const plat = (a: Acao) => (a.plataforma === "META" ? "Meta" : "Google");
 
 function limpar(s: unknown): string | null {
   return typeof s === "string" ? s.replace(/⟦\/?untrusted_data⟧/g, "") : null;
@@ -54,6 +49,12 @@ function limpar(s: unknown): string | null {
 function com(prep: "de" | "em", acao: Acao) {
   const fem = acao.nivel === "campaign";
   return prep === "de" ? (fem ? "da" : "do") : fem ? "na" : "no";
+}
+
+// Rótulo do(s) alvo(s): 'anúncio "AD4"' ou '2 anúncios'.
+function rotulo(acao: Acao, n: number, nome?: string) {
+  const [sing, plural] = NIVEL[acao.nivel] ?? [acao.nivel, acao.nivel];
+  return n > 1 ? `${n} ${plural}` : `${sing} "${nome}"`;
 }
 
 const STATUS_PT: Record<string, string> = {
@@ -77,51 +78,77 @@ function validarNivel(acao: Acao) {
     throw new AcaoInvalida("Nível inválido para o Google.");
   if (acao.tipo === "ORCAMENTO" && acao.plataforma === "GOOGLE" && acao.nivel !== "campaign")
     throw new AcaoInvalida("No Google, o orçamento é da campanha.");
+  if (acao.tipo === "ORCAMENTO" && alvosDe(acao).some((a) => !a.novo))
+    throw new AcaoInvalida("Falta o novo orçamento de algum item.");
 }
 
-function checarOrcamento(antes: number | null | undefined, depois: number) {
+function checarOrcamento(nome: string, antes: number | null | undefined, depois: number) {
   if (!antes || antes <= 0)
     throw new AcaoInvalida(
-      "Não há orçamento diário neste nível (pode estar no conjunto/campanha ou ser vitalício). Ajuste manualmente."
+      `"${nome}": não há orçamento diário neste nível (pode estar no conjunto/campanha ou ser vitalício). Ajuste manualmente.`
     );
   if (depois > antes * AUMENTO_MAX)
     throw new AcaoInvalida(
-      `Aumento acima do limite de 30% por vez (${brl(antes)} → ${brl(depois)}). Ajuste manualmente se for o caso.`
+      `"${nome}": aumento acima do limite de 30% por vez (${brl(antes)} → ${brl(depois)}). Ajuste manualmente se for o caso.`
     );
   if (depois < antes * REDUCAO_MAX)
     throw new AcaoInvalida(
-      `Redução acima de 50% (${brl(antes)} → ${brl(depois)}). Ajuste manualmente se for o caso.`
+      `"${nome}": redução acima de 50% (${brl(antes)} → ${brl(depois)}). Ajuste manualmente se for o caso.`
     );
 }
 
+const sinal = (v: number) => (v >= 0 ? "+" : "");
+
 type ObjMeta = {
+  id?: string;
   found?: boolean;
   name?: string;
   effective_status?: string;
   daily_budget_cents?: number | null;
 };
 
-async function lerMeta(s: SessaoMcp, acao: Acao): Promise<ObjMeta> {
+// Lê todos os alvos de uma vez; nome lido da plataforma (sem marcadores).
+async function lerMeta(s: SessaoMcp, acao: Acao, alvos: Alvo[]): Promise<Map<string, ObjMeta>> {
   const r = await s.chamar<{ items?: ObjMeta[] }>("adsmgr_get_objects", {
     account_id: acao.accountId,
     level: acao.nivel,
-    ids: [acao.objetoId],
+    ids: alvos.map((a) => a.id),
   });
-  const o = r?.items?.[0];
-  if (!o || o.found === false) throw new AcaoInvalida("Objeto não encontrado na conta do Meta.");
-  return { ...o, name: limpar(o.name) ?? undefined };
+  const m = new Map<string, ObjMeta>();
+  (r?.items ?? []).forEach((o, i) => {
+    const id = o.id ?? alvos[i]?.id;
+    if (id && o.found !== false) m.set(id, { ...o, name: limpar(o.name) ?? undefined });
+  });
+  const faltam = alvos.filter((a) => !m.has(a.id));
+  if (faltam.length)
+    throw new AcaoInvalida(
+      `Não encontrado na conta do Meta: ${faltam.map((a) => a.nome ?? a.id).join(", ")}.`
+    );
+  return m;
 }
 
-async function lerGoogle(s: SessaoMcp, acao: Acao): Promise<{ name?: string; status?: string }> {
-  const r = await s.chamar<{ items?: { name?: string; status?: string }[] }>("gads_get_objects", {
+type ObjGoogle = { id?: string; name?: string; status?: string; budget_id?: string };
+
+async function lerGoogle(
+  s: SessaoMcp,
+  acao: Acao,
+  alvos: Alvo[],
+  format: "summary" | "full" = "summary"
+): Promise<Map<string, ObjGoogle>> {
+  const r = await s.chamar<{ items?: ObjGoogle[] }>("gads_get_objects", {
     account_id: acao.accountId,
     level: acao.nivel,
-    ids: [acao.objetoId],
-    format: "summary",
+    ids: alvos.map((a) => a.id),
+    format,
   });
-  const o = r?.items?.[0];
-  if (!o) throw new AcaoInvalida("Objeto não encontrado na conta do Google.");
-  return { ...o, name: limpar(o.name) ?? undefined };
+  const m = new Map<string, ObjGoogle>();
+  for (const o of r?.items ?? []) if (o.id) m.set(String(o.id), { ...o, name: limpar(o.name) ?? undefined });
+  const faltam = alvos.filter((a) => !m.has(a.id));
+  if (faltam.length)
+    throw new AcaoInvalida(
+      `Não encontrado na conta do Google: ${faltam.map((a) => a.nome ?? a.id).join(", ")}.`
+    );
+  return m;
 }
 
 type PlanoGoogle = {
@@ -130,15 +157,6 @@ type PlanoGoogle = {
   plan_hash?: string;
   confirm_token?: string;
   preflight?: { ok?: boolean; blocking_errors?: unknown[]; warnings?: unknown[] };
-  financial_effect?: {
-    campaigns?: {
-      name?: string;
-      budget_shared?: boolean;
-      daily_budget_cents_before?: number | null;
-      daily_budget_cents_after?: number | null;
-    }[];
-    requested_daily_change_cents?: number;
-  };
   changes?: { summary?: string }[];
 };
 
@@ -174,23 +192,51 @@ function avisosGoogle(p: PlanoGoogle): string | undefined {
   return w && w.length ? `Avisos do Google: ${limpar(JSON.stringify(w))?.slice(0, 300)}` : undefined;
 }
 
+const juntar = (...a: (string | undefined | null | false)[]) => a.filter(Boolean).join(" ") || undefined;
+
+// Pausar/ativar: separa o que muda do que já está no estado pedido.
+function separarStatus(
+  acao: Acao,
+  alvos: Alvo[],
+  statusDe: (id: string) => string | undefined,
+  ativo: (st?: string) => boolean
+) {
+  const pausar = acao.tipo === "PAUSAR";
+  const mudam = alvos.filter((a) => (pausar ? ativo(statusDe(a.id)) : !ativo(statusDe(a.id))));
+  const ficam = alvos.filter((a) => !mudam.includes(a));
+  return { mudam, ficam };
+}
+
 export async function prepararAcao(acao: Acao): Promise<Preparo> {
   validarNivel(acao);
+  const alvos = alvosDe(acao);
   const s = await abrirSessao();
   const expiraEm = new Date(Date.now() + VALIDADE_MS).toISOString();
+  const verbo = acao.tipo === "PAUSAR" ? "Pausar" : "Ativar";
+  const depois = acao.tipo === "PAUSAR" ? "PAUSADO" : "ATIVO";
 
   if (acao.plataforma === "META") {
-    const atual = await lerMeta(s, acao);
-    const alvo = nomeObjeto(acao, atual.name);
+    const lidos = await lerMeta(s, acao, alvos);
+    const nome = (a: Alvo) => lidos.get(a.id)?.name ?? a.nome ?? a.id;
 
     if (acao.tipo === "PAUSAR" || acao.tipo === "ATIVAR") {
-      const ativo = atual.effective_status === "ACTIVE";
-      if (acao.tipo === "PAUSAR" && !ativo)
-        throw new AcaoInvalida(`Nada a fazer: ${alvo} não está ativo(a) agora (status: ${pt(atual.effective_status)}).`);
-      if (acao.tipo === "ATIVAR" && ativo) throw new AcaoInvalida(`Nada a fazer: ${alvo} já está ativo(a).`);
-      const items = [
-        { object_id: acao.objetoId, level: acao.nivel, status: acao.tipo === "PAUSAR" ? "PAUSED" : "ACTIVE" },
-      ];
+      const { mudam, ficam } = separarStatus(
+        acao,
+        alvos,
+        (id) => lidos.get(id)?.effective_status,
+        (st) => st === "ACTIVE"
+      );
+      if (!mudam.length)
+        throw new AcaoInvalida(
+          `Nada a fazer: ${ficam
+            .map((a) => `"${nome(a)}" (${pt(lidos.get(a.id)?.effective_status)})`)
+            .join(", ")} já não ${acao.tipo === "PAUSAR" ? "está ativo" : "está pausado"}.`
+        );
+      const items = mudam.map((a) => ({
+        object_id: a.id,
+        level: acao.nivel,
+        status: acao.tipo === "PAUSAR" ? "PAUSED" : "ACTIVE",
+      }));
       let confirm_token: string | undefined;
       if (acao.tipo === "ATIVAR") {
         // 1ª chamada só devolve o token (ligar gasta dinheiro).
@@ -203,10 +249,10 @@ export async function prepararAcao(acao: Acao): Promise<Preparo> {
       }
       return {
         previa: {
-          titulo: `${acao.tipo === "PAUSAR" ? "Pausar" : "Ativar"} ${alvo} (Meta)`,
+          titulo: `${verbo} ${rotulo(acao, mudam.length, nome(mudam[0]))} (Meta)`,
           linhas: [
-            `Status agora: ${pt(atual.effective_status)}`,
-            `Depois: ${acao.tipo === "PAUSAR" ? "PAUSADO" : "ATIVO"}`,
+            ...mudam.map((a) => `"${nome(a)}": ${pt(lidos.get(a.id)?.effective_status)} → ${depois}`),
+            ...ficam.map((a) => `"${nome(a)}": sem mudança (já está ${pt(lidos.get(a.id)?.effective_status)})`),
           ],
           aviso: acao.tipo === "ATIVAR" ? "Ativar volta a gastar verba." : undefined,
         },
@@ -216,23 +262,26 @@ export async function prepararAcao(acao: Acao): Promise<Preparo> {
     }
 
     if (acao.tipo === "ORCAMENTO") {
-      const antes = atual.daily_budget_cents ?? null;
-      checarOrcamento(antes, acao.novoOrcamentoDiarioCentavos);
-      const items = [
-        { object_id: acao.objetoId, level: acao.nivel, set: { daily_budget_cents: acao.novoOrcamentoDiarioCentavos } },
-      ];
+      for (const a of alvos) checarOrcamento(nome(a), lidos.get(a.id)?.daily_budget_cents, a.novo!);
+      const items = alvos.map((a) => ({
+        object_id: a.id,
+        level: acao.nivel,
+        set: { daily_budget_cents: a.novo! },
+      }));
       const r = await s.chamar<{ confirm_token?: string }>("adsmgr_patch_objects", {
         account_id: acao.accountId,
         items,
       });
       if (!r?.confirm_token) throw new Error("O Meta não devolveu a confirmação do orçamento.");
-      const dif = acao.novoOrcamentoDiarioCentavos - antes!;
+      const dif = alvos.reduce((t, a) => t + a.novo! - lidos.get(a.id)!.daily_budget_cents!, 0);
       return {
         previa: {
-          titulo: `Orçamento diário ${com("de", acao)} ${alvo} (Meta)`,
+          titulo: `Orçamento diário ${alvos.length > 1 ? "de" : com("de", acao)} ${rotulo(acao, alvos.length, nome(alvos[0]))} (Meta)`,
           linhas: [
-            `${brl(antes!)}/dia → ${brl(acao.novoOrcamentoDiarioCentavos)}/dia`,
-            `Diferença: ${dif >= 0 ? "+" : ""}${brl(dif)}/dia (≈ ${dif >= 0 ? "+" : ""}${brl(dif * 30)}/mês)`,
+            ...alvos.map(
+              (a) => `${alvos.length > 1 ? `"${nome(a)}": ` : ""}${brl(lidos.get(a.id)!.daily_budget_cents!)}/dia → ${brl(a.novo!)}/dia`
+            ),
+            `Diferença${alvos.length > 1 ? " total" : ""}: ${sinal(dif)}${brl(dif)}/dia (≈ ${sinal(dif)}${brl(dif * 30)}/mês)`,
           ],
         },
         dados: { modo: "meta_patch", items, confirm_token: r.confirm_token },
@@ -244,24 +293,38 @@ export async function prepararAcao(acao: Acao): Promise<Preparo> {
 
   // GOOGLE
   if (acao.tipo === "PAUSAR" || acao.tipo === "ATIVAR") {
-    const atual = await lerGoogle(s, acao);
-    const alvo = nomeObjeto(acao, atual.name);
-    const ativo = atual.status === "ENABLED";
-    if (acao.tipo === "PAUSAR" && !ativo) throw new AcaoInvalida(`Nada a fazer: ${alvo} não está ativo(a) agora (status: ${pt(atual.status)}).`);
-    if (acao.tipo === "ATIVAR" && ativo) throw new AcaoInvalida(`Nada a fazer: ${alvo} já está ativo(a).`);
+    const lidos = await lerGoogle(s, acao, alvos);
+    const nome = (a: Alvo) => lidos.get(a.id)?.name ?? a.nome ?? a.id;
+    const { mudam, ficam } = separarStatus(
+      acao,
+      alvos,
+      (id) => lidos.get(id)?.status,
+      (st) => st === "ENABLED"
+    );
+    if (!mudam.length)
+      throw new AcaoInvalida(
+        `Nada a fazer: ${ficam
+          .map((a) => `"${nome(a)}" (${pt(lidos.get(a.id)?.status)})`)
+          .join(", ")} já não ${acao.tipo === "PAUSAR" ? "está ativo" : "está pausado"}.`
+      );
     const p = await prepararGoogle(s, acao, [
       {
         op: "set_status",
-        items: [{ resource: acao.nivel, id: acao.objetoId, status: acao.tipo === "PAUSAR" ? "PAUSED" : "ENABLED" }],
+        items: mudam.map((a) => ({
+          resource: acao.nivel,
+          id: a.id,
+          status: acao.tipo === "PAUSAR" ? "PAUSED" : "ENABLED",
+        })),
       },
     ]);
     return {
       previa: {
-        titulo: `${acao.tipo === "PAUSAR" ? "Pausar" : "Ativar"} ${alvo} (Google)`,
-        linhas: [`Status agora: ${pt(atual.status)}`, `Depois: ${acao.tipo === "PAUSAR" ? "PAUSADO" : "ATIVO"}`],
-        aviso: [acao.tipo === "ATIVAR" ? "Ativar volta a gastar verba." : null, avisosGoogle(p)]
-          .filter(Boolean)
-          .join(" ") || undefined,
+        titulo: `${verbo} ${rotulo(acao, mudam.length, nome(mudam[0]))} (Google)`,
+        linhas: [
+          ...mudam.map((a) => `"${nome(a)}": ${pt(lidos.get(a.id)?.status)} → ${depois}`),
+          ...ficam.map((a) => `"${nome(a)}": sem mudança (já está ${pt(lidos.get(a.id)?.status)})`),
+        ],
+        aviso: juntar(acao.tipo === "ATIVAR" && "Ativar volta a gastar verba.", avisosGoogle(p)),
       },
       dados: dadosGoogle(p),
       expiraEm,
@@ -269,23 +332,36 @@ export async function prepararAcao(acao: Acao): Promise<Preparo> {
   }
 
   if (acao.tipo === "ORCAMENTO") {
+    // Orçamento atual lido do próprio Google: campanha → orçamento.
+    const camps = await lerGoogle(s, acao, alvos, "full");
+    const nome = (a: Alvo) => camps.get(a.id)?.name ?? a.nome ?? a.id;
+    const budgetIds = alvos.map((a) => camps.get(a.id)?.budget_id).filter(Boolean) as string[];
+    const r = await s.chamar<{
+      items?: { id?: string; amount_cents?: number; shared?: boolean; campaigns_using?: number }[];
+    }>("gads_get_objects", { account_id: acao.accountId, level: "budget", ids: budgetIds, format: "full" });
+    const budgets = new Map((r?.items ?? []).map((b) => [String(b.id), b]));
+    const antes = new Map<string, number>();
+    for (const a of alvos) {
+      const b = budgets.get(String(camps.get(a.id)?.budget_id));
+      if (b?.shared || (b?.campaigns_using ?? 1) > 1)
+        throw new AcaoInvalida(
+          `"${nome(a)}" usa orçamento compartilhado com outras campanhas. Ajuste manualmente no Google Ads.`
+        );
+      checarOrcamento(nome(a), b?.amount_cents, a.novo!);
+      antes.set(a.id, b!.amount_cents!);
+    }
     const p = await prepararGoogle(s, acao, [
-      { op: "set_budget", items: [{ campaign_id: acao.objetoId, daily_budget_cents: acao.novoOrcamentoDiarioCentavos }] },
+      { op: "set_budget", items: alvos.map((a) => ({ campaign_id: a.id, daily_budget_cents: a.novo! })) },
     ]);
-    const camp = p.financial_effect?.campaigns?.[0];
-    if (camp?.budget_shared)
-      throw new AcaoInvalida(
-        "Esta campanha usa orçamento compartilhado com outras. Ajuste manualmente no Google Ads."
-      );
-    checarOrcamento(camp?.daily_budget_cents_before, acao.novoOrcamentoDiarioCentavos);
-    const antes = camp!.daily_budget_cents_before!;
-    const dif = acao.novoOrcamentoDiarioCentavos - antes;
+    const dif = alvos.reduce((t, a) => t + a.novo! - antes.get(a.id)!, 0);
     return {
       previa: {
-        titulo: `Orçamento diário ${com("de", acao)} ${nomeObjeto(acao, limpar(camp?.name))} (Google)`,
+        titulo: `Orçamento diário ${alvos.length > 1 ? "de" : com("de", acao)} ${rotulo(acao, alvos.length, nome(alvos[0]))} (Google)`,
         linhas: [
-          `${brl(antes)}/dia → ${brl(acao.novoOrcamentoDiarioCentavos)}/dia`,
-          `Diferença: ${dif >= 0 ? "+" : ""}${brl(dif)}/dia (≈ ${dif >= 0 ? "+" : ""}${brl(dif * 30)}/mês)`,
+          ...alvos.map(
+            (a) => `${alvos.length > 1 ? `"${nome(a)}": ` : ""}${brl(antes.get(a.id)!)}/dia → ${brl(a.novo!)}/dia`
+          ),
+          `Diferença${alvos.length > 1 ? " total" : ""}: ${sinal(dif)}${brl(dif)}/dia (≈ ${sinal(dif)}${brl(dif * 30)}/mês)`,
         ],
         aviso: avisosGoogle(p),
       },
@@ -295,20 +371,22 @@ export async function prepararAcao(acao: Acao): Promise<Preparo> {
   }
 
   if (acao.tipo === "NEGATIVAR") {
-    const atual = await lerGoogle(s, acao);
-    const p = await prepararGoogle(s, acao, [
-      {
-        op: "add_negatives",
-        level: acao.nivel,
-        target_id: acao.objetoId,
-        items: acao.termos.map((t) => ({ text: t.texto, match_type: t.correspondencia })),
-      },
-    ]);
+    const lidos = await lerGoogle(s, acao, alvos);
+    const nome = (a: Alvo) => lidos.get(a.id)?.name ?? a.nome ?? a.id;
+    const itens = acao.termos.map((t) => ({ text: t.texto, match_type: t.correspondencia }));
+    const p = await prepararGoogle(
+      s,
+      acao,
+      alvos.map((a) => ({ op: "add_negatives", level: acao.nivel, target_id: a.id, items: itens }))
+    );
     const tipo = { EXACT: "exata", PHRASE: "frase", BROAD: "ampla" } as const;
     return {
       previa: {
-        titulo: `Negativar ${acao.termos.length} termo(s) ${com("em", acao)} ${nomeObjeto(acao, atual.name)} (Google)`,
-        linhas: acao.termos.map((t) => `"${t.texto}" (correspondência ${tipo[t.correspondencia]})`),
+        titulo: `Negativar ${acao.termos.length} termo(s) ${alvos.length > 1 ? "em" : com("em", acao)} ${rotulo(acao, alvos.length, nome(alvos[0]))} (Google)`,
+        linhas: [
+          ...(alvos.length > 1 ? [`Em: ${alvos.map((a) => `"${nome(a)}"`).join(", ")}`] : []),
+          ...acao.termos.map((t) => `"${t.texto}" (correspondência ${tipo[t.correspondencia]})`),
+        ],
         aviso: avisosGoogle(p),
       },
       dados: dadosGoogle(p),
