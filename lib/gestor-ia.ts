@@ -220,7 +220,54 @@ export const selectSugestao = {
     orderBy: { criadoEm: "asc" },
     select: { id: true, texto: true, geral: true, criadoEm: true, autor: { select: { nome: true } } },
   },
+  client: { select: { nobreakAdsClientId: true } },
 } as const;
+
+// Link "Conversar no Claude": abre o claude.ai numa conversa nova com a
+// sugestão e o contexto já escritos. Usa a assinatura e o conector do
+// NoBreakAds do próprio usuário; nada passa pelo CRM.
+const MAX_PROMPT = 3500;
+
+export function linkConversaClaude(s: {
+  clienteNome: string;
+  plataforma: string;
+  categoria: string;
+  prioridade: string;
+  titulo: string;
+  detalhe: string | null;
+  acao?: unknown;
+  notas?: { texto: string; geral: boolean }[];
+  client?: { nobreakAdsClientId: string | null } | null;
+}): string {
+  const acao = acaoSchema.safeParse(s.acao);
+  const linhas = [
+    "Quero conversar sobre esta sugestão do Gestor de tráfego IA da Focus Digital.",
+    "Use o conector do NoBreakAds só para CONSULTAR os dados reais. Não altere, pause, ative nem crie nada nas contas: as mudanças eu aplico pelo CRM.",
+    "",
+    `Cliente: ${s.clienteNome}${s.client?.nobreakAdsClientId ? ` (id no NoBreakAds: ${s.client.nobreakAdsClientId})` : ""}`,
+    `Plataforma: ${s.plataforma} · Categoria: ${s.categoria} · Prioridade: ${s.prioridade}`,
+    `Sugestão: ${s.titulo}`,
+  ];
+  if (s.detalhe) linhas.push(`Detalhe: ${s.detalhe.slice(0, 1200)}`);
+  if (acao.success) {
+    const a = acao.data;
+    linhas.push(
+      `Ação preparada no CRM: ${descreverAcao(a)} (${a.plataforma}, nível ${a.nivel}, id ${a.objetoId}, account_id ${a.accountId})`
+    );
+  }
+  if (s.notas?.length) {
+    linhas.push("", "Minhas notas sobre esta sugestão:");
+    for (const n of s.notas) linhas.push(`- ${n.texto.slice(0, 300)}${n.geral ? " (vale para todos os clientes)" : ""}`);
+  }
+  linhas.push(
+    "",
+    "Regras: compare o anúncio com ele mesmo no tempo, depois com o conjunto e depois com a campanha — nunca com a média da conta. Só compare resultados do mesmo tipo.",
+    "",
+    "Comece conferindo os números atuais e me diga se a sugestão continua válida. No fim, me dê em 1–2 frases uma nota para eu salvar no CRM, para o gestor aprender."
+  );
+  const prompt = linhas.join("\n").slice(0, MAX_PROMPT);
+  return `https://claude.ai/new?q=${encodeURIComponent(prompt)}`;
+}
 
 // Texto curto do botão/ação, sem consultar a plataforma.
 export function descreverAcao(a: Acao): string {
