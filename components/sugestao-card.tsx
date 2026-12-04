@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { resolverSugestao } from "@/lib/actions/gestor-ia";
 import { formatDate, formatDateTime } from "@/lib/labels";
-import { acaoSchema, descreverAcao } from "@/lib/gestor-ia";
+import { acaoSchema, descreverAcao, linkConversaClaude } from "@/lib/gestor-ia";
 import { AplicarAcao } from "@/components/aplicar-acao";
 import { NotaSugestao } from "@/components/nota-sugestao";
 import { excluirNota } from "@/lib/actions/gestor-ia";
@@ -20,6 +20,7 @@ export type SugestaoView = {
   acao?: unknown;
   execucao?: unknown;
   aplicadaEm?: Date | null;
+  client?: { nobreakAdsClientId: string | null } | null;
   notas?: {
     id: string;
     texto: string;
@@ -146,7 +147,16 @@ export function SugestaoCard({
               ))}
             </ul>
           )}
-          <div className="pt-1">
+          <div className="flex flex-wrap items-start gap-x-4 gap-y-2 pt-1">
+            <a
+              href={linkConversaClaude(s)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-xs font-medium text-accent-primary hover:underline"
+              title="Abre o Claude numa conversa nova com esta sugestão (usa o seu conector do NoBreakAds)"
+            >
+              💬 Conversar no Claude
+            </a>
             <NotaSugestao sugestaoId={s.id} clienteNome={s.clienteNome} />
           </div>
           {pendente && acao.success && (

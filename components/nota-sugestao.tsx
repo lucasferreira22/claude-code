@@ -42,7 +42,7 @@ export function NotaSugestao({ sugestaoId, clienteNome }: { sugestaoId: string; 
     );
 
   return (
-    <form ref={form} action={action} className="space-y-2 rounded-button border border-border-default p-3">
+    <form ref={form} action={action} className="w-full basis-full space-y-2 rounded-button border border-border-default p-3">
       <label className="block text-xs text-text-muted" htmlFor={`nota-${sugestaoId}`}>
         Explique o motivo, corrija a análise ou diga como ela poderia ser melhor. O
         gestor IA lê suas notas antes das próximas análises.
