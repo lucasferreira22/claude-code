@@ -69,25 +69,35 @@ const base = {
   objetoId: idNum,
   objetoNome: z.string().trim().max(200).optional(),
 };
+// Mais objetos da mesma conta e do mesmo nível, aplicados no mesmo clique
+// (ex.: pausar 2 anúncios, negativar nas 2 campanhas de Pesquisa).
+const outro = z.object({ objetoId: idNum, objetoNome: z.string().trim().max(200).optional() });
+const outroOrcamento = outro.extend({
+  novoOrcamentoDiarioCentavos: z.number().int().positive().max(100_000_00),
+});
+const orcamento = z.number().int().positive().max(100_000_00);
 export const acaoSchema = z.discriminatedUnion("tipo", [
   z.object({
     tipo: z.literal("PAUSAR"),
     plataforma: z.enum(["META", "GOOGLE"]),
     nivel: z.enum(["campaign", "adset", "ad", "ad_group"]),
     ...base,
+    mais: z.array(outro).max(9).optional(),
   }),
   z.object({
     tipo: z.literal("ATIVAR"),
     plataforma: z.enum(["META", "GOOGLE"]),
     nivel: z.enum(["campaign", "adset", "ad", "ad_group"]),
     ...base,
+    mais: z.array(outro).max(9).optional(),
   }),
   z.object({
     tipo: z.literal("ORCAMENTO"),
     plataforma: z.enum(["META", "GOOGLE"]),
     nivel: z.enum(["campaign", "adset"]),
-    novoOrcamentoDiarioCentavos: z.number().int().positive().max(100_000_00),
+    novoOrcamentoDiarioCentavos: orcamento,
     ...base,
+    mais: z.array(outroOrcamento).max(9).optional(),
   }),
   z.object({
     tipo: z.literal("NEGATIVAR"),
@@ -103,9 +113,27 @@ export const acaoSchema = z.discriminatedUnion("tipo", [
       .min(1)
       .max(20),
     ...base,
+    mais: z.array(outro).max(9).optional(),
   }),
 ]);
 export type Acao = z.infer<typeof acaoSchema>;
+
+// Todos os objetos da ação (o principal + "mais"), sem repetidos.
+export type Alvo = { id: string; nome?: string; novo?: number };
+export function alvosDe(a: Acao): Alvo[] {
+  const lista: Alvo[] = [
+    {
+      id: a.objetoId,
+      nome: a.objetoNome,
+      novo: a.tipo === "ORCAMENTO" ? a.novoOrcamentoDiarioCentavos : undefined,
+    },
+    ...((a.mais ?? []) as { objetoId: string; objetoNome?: string; novoOrcamentoDiarioCentavos?: number }[]).map(
+      (m) => ({ id: m.objetoId, nome: m.objetoNome, novo: m.novoOrcamentoDiarioCentavos })
+    ),
+  ];
+  const vistos = new Set<string>();
+  return lista.filter((x) => (vistos.has(x.id) ? false : (vistos.add(x.id), true)));
+}
 
 export const analiseSchema = z.object({
   rodadaId: z.string().trim().min(1).max(120),
@@ -271,24 +299,38 @@ export function linkConversaClaude(s: {
 
 // Texto curto do botão/ação, sem consultar a plataforma.
 export function descreverAcao(a: Acao): string {
-  const alvo = a.objetoNome ? ` "${a.objetoNome}"` : "";
-  const nivel: Record<string, string> = {
-    campaign: "campanha",
-    adset: "conjunto",
-    ad: "anúncio",
-    ad_group: "grupo de anúncios",
+  const nivel: Record<string, [string, string]> = {
+    campaign: ["campanha", "campanhas"],
+    adset: ["conjunto", "conjuntos"],
+    ad: ["anúncio", "anúncios"],
+    ad_group: ["grupo de anúncios", "grupos de anúncios"],
   };
-  const n = nivel[a.nivel] ?? a.nivel;
+  const [sing, plural] = nivel[a.nivel] ?? [a.nivel, a.nivel];
   const fem = a.nivel === "campaign";
+  const alvos = alvosDe(a);
+  const nomes = alvos.map((x) => `"${x.nome ?? x.id}"`);
+  const alvo =
+    alvos.length > 1
+      ? `${alvos.length} ${plural} (${nomes.join(", ")})`
+      : `${sing}${a.objetoNome ? ` "${a.objetoNome}"` : ""}`;
+  const brl = (c: number) =>
+    (c / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
   switch (a.tipo) {
     case "PAUSAR":
-      return `Pausar ${n}${alvo}`;
+      return `Pausar ${alvo}`;
     case "ATIVAR":
-      return `Ativar ${n}${alvo}`;
+      return `Ativar ${alvo}`;
     case "ORCAMENTO":
-      return `Orçamento diário ${fem ? "da" : "do"} ${n}${alvo} para ${(a.novoOrcamentoDiarioCentavos / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`;
-    case "NEGATIVAR":
-      return `Negativar ${a.termos.length === 1 ? `"${a.termos[0].texto}"` : `${a.termos.length} termos`} ${fem ? "na" : "no"} ${n}${alvo}`;
+      return alvos.length > 1
+        ? `Orçamento diário de ${alvo}: ${alvos.map((x) => brl(x.novo!)).join(", ")}`
+        : `Orçamento diário ${fem ? "da" : "do"} ${alvo} para ${brl(a.novoOrcamentoDiarioCentavos)}`;
+    case "NEGATIVAR": {
+      const termos =
+        a.termos.length === 1 ? `"${a.termos[0].texto}"` : `${a.termos.length} termos`;
+      return alvos.length > 1
+        ? `Negativar ${termos} em ${alvo}`
+        : `Negativar ${termos} ${fem ? "na" : "no"} ${alvo}`;
+    }
   }
 }
 
