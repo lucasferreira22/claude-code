@@ -198,6 +198,21 @@ html.dados-ocultos .sensivel {
   }
 }
 
+/* Gaveta do celular: grupos com seta e submenu, como no computador. */
+.app-sidebar.menu-mobile .nav-grupo-link {
+  display: none;
+}
+.app-sidebar.menu-mobile .nav-grupo-botao {
+  display: flex;
+  width: 100%;
+}
+.app-sidebar.menu-mobile .nav-sub {
+  display: block;
+}
+.app-sidebar.menu-mobile .nav-link {
+  width: 100%;
+}
+
 @media (min-width: 768px) {
   :root[data-sidebar="collapsed"] .app-sidebar {
     width: 4.5rem;
