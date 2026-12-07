@@ -1,3 +1,4 @@
+import { AcoesLinha } from "@/components/acoes-linha";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
@@ -195,7 +196,7 @@ export default async function CategoriaAvulsaPage({
                 <th className="px-4 py-3 text-right">Valor</th>
                 <th className="px-4 py-3 text-right">Custo</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Ações</th>
+                <th className="px-4 py-3 text-right col-acoes">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border-subtle">
@@ -271,8 +272,8 @@ export default async function CategoriaAvulsaPage({
                             : PAYMENT_STATUS_LABELS[status]}
                       </span>
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-2">
+                    <td className="px-4 py-3 col-acoes">
+                      <AcoesLinha>
                         {whatsappHref && (
                           <a
                             href={whatsappHref}
@@ -341,7 +342,7 @@ export default async function CategoriaAvulsaPage({
                           }}
                         />
                         <DeleteChargeButton id={c.id} />
-                      </div>
+                      </AcoesLinha>
                     </td>
                   </tr>
                 );

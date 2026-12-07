@@ -1,3 +1,4 @@
+import { AcoesLinha } from "@/components/acoes-linha";
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { markHostingRenewed } from "@/lib/actions/hosting";
@@ -100,7 +101,7 @@ export default async function HospedagensPage() {
                 <th className="px-4 py-3">Categoria</th>
                 <th className="px-4 py-3 text-right">Valor anual</th>
                 <th className="px-4 py-3">Próxima renovação</th>
-                <th className="px-4 py-3 text-right">Ações</th>
+                <th className="px-4 py-3 text-right col-acoes">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border-subtle">
@@ -168,8 +169,8 @@ export default async function HospedagensPage() {
                         <span className="text-text-muted">Sem data</span>
                       )}
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-2">
+                    <td className="px-4 py-3 col-acoes">
+                      <AcoesLinha>
                         {whatsappHref && (
                           <a
                             href={whatsappHref}
@@ -198,7 +199,7 @@ export default async function HospedagensPage() {
                           clientId={c.id}
                           clienteNome={c.nomeRazaoSocial}
                         />
-                      </div>
+                      </AcoesLinha>
                     </td>
                   </tr>
                 );
