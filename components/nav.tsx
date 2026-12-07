@@ -160,7 +160,15 @@ const cor = (ativo: boolean) =>
     ? "bg-accent-subtle text-accent-primary"
     : "text-text-secondary hover:bg-surface-hover hover:text-text-primary";
 
-export function Nav({ categorias = [] }: { categorias?: { id: string; nome: string }[] }) {
+export function Nav({
+  categorias = [],
+  vertical = false,
+}: {
+  categorias?: { id: string; nome: string }[];
+  // true = sempre em coluna (gaveta do celular); senão, linha no celular e
+  // coluna a partir do tablet (barra lateral).
+  vertical?: boolean;
+}) {
   const pathname = usePathname();
   const aba = useSearchParams().get("aba");
   const menu = montarMenu(categorias);
@@ -199,11 +207,17 @@ export function Nav({ categorias = [] }: { categorias?: { id: string; nome: stri
   }
 
   return (
-    <nav className="flex gap-1 overflow-x-auto md:flex-col md:gap-0 md:overflow-visible">
+    <nav
+      className={
+        vertical
+          ? "flex flex-col"
+          : "flex gap-1 overflow-x-auto md:flex-col md:gap-0 md:overflow-visible"
+      }
+    >
       {menu.map((secao, si) => (
-        <div key={si} className="contents md:block md:space-y-0.5">
+        <div key={si} className={vertical ? "space-y-0.5" : "contents md:block md:space-y-0.5"}>
           {si > 0 && (
-            <div className="nav-secao hidden md:block">
+            <div className={`nav-secao ${vertical ? "block" : "hidden md:block"}`}>
               <div className="mx-2 my-3 border-t border-border-subtle" />
               {secao.titulo && (
                 <p className="sidebar-label mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-text-muted">
@@ -227,7 +241,7 @@ export function Nav({ categorias = [] }: { categorias?: { id: string; nome: stri
             const ativoGrupo = e.id === grupoAtual;
             const aberto = abertos.includes(e.id);
             return (
-              <div key={e.id} className="contents md:block">
+              <div key={e.id} className={vertical ? "block" : "contents md:block"}>
                 {/* Celular e menu recolhido: link direto para o 1º item */}
                 <Link
                   href={e.itens[0].href}
