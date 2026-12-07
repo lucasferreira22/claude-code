@@ -1,5 +1,6 @@
 "use client";
 
+import { AcoesLinha } from "@/components/acoes-linha";
 import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useFormState, useFormStatus } from "react-dom";
@@ -136,7 +137,7 @@ export function ServiceManager({
                 <th className="px-4 py-3">Serviço</th>
                 <th className="px-4 py-3">Clientes</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Ações</th>
+                <th className="px-4 py-3 text-right col-acoes">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border-subtle">
@@ -174,8 +175,8 @@ export function ServiceManager({
                       {s.ativo ? "Ativo" : "Inativo"}
                     </span>
                   </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center justify-end gap-3">
+                  <td className="px-4 py-3 col-acoes">
+                    <AcoesLinha gap="gap-3">
                       <button
                         type="button"
                         onClick={() => onToggle(s.id, !s.ativo)}
@@ -196,7 +197,7 @@ export function ServiceManager({
                       >
                         Excluir
                       </button>
-                    </div>
+                    </AcoesLinha>
                   </td>
                 </tr>
               ))}

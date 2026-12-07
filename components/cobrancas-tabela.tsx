@@ -1,5 +1,6 @@
 "use client";
 
+import { AcoesLinha } from "@/components/acoes-linha";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
@@ -73,7 +74,7 @@ export function CobrancasTabela({ rows }: { rows: CobrancaRow[] }) {
                 <th className="px-4 py-3">Vencimento</th>
                 <th className="px-4 py-3 text-right">Valor</th>
                 <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Ação</th>
+                <th className="px-4 py-3 text-right col-acoes">Ação</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border-subtle">
@@ -124,8 +125,8 @@ export function CobrancasTabela({ rows }: { rows: CobrancaRow[] }) {
                             : PAYMENT_STATUS_LABELS[r.status]}
                       </span>
                     </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-2">
+                    <td className="px-4 py-3 col-acoes">
+                      <AcoesLinha>
                         {r.whatsappHref && (
                           <a
                             href={r.whatsappHref}
@@ -186,7 +187,7 @@ export function CobrancasTabela({ rows }: { rows: CobrancaRow[] }) {
                             Excluir
                           </button>
                         </form>
-                      </div>
+                      </AcoesLinha>
                     </td>
                   </tr>
                 );

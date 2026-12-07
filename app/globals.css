@@ -245,3 +245,62 @@ html.dados-ocultos .sensivel {
     padding-right: 0.5rem;
   }
 }
+
+/* ===== Menu ⋮ de ações das tabelas (celular) =====
+   Os botões da linha viram itens de lista. Só os filhos diretos: janelas
+   abertas a partir do menu (Parcial, Editar) mantêm o visual normal. */
+.menu-acoes {
+  display: flex;
+  min-width: 12rem;
+  flex-direction: column;
+  padding: 0.375rem;
+}
+.menu-acoes > form {
+  width: 100%;
+}
+.menu-acoes > :is(a, button),
+.menu-acoes > form > button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.75rem;
+  border: 0;
+  border-radius: 0.375rem;
+  background: transparent;
+  box-shadow: none;
+  padding: 0.7rem 0.75rem;
+  font-size: 0.95rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  text-decoration: none;
+  transform: none;
+}
+.menu-acoes > :is(a, button):hover,
+.menu-acoes > form > button:hover {
+  background: var(--surface-hover);
+}
+.menu-acoes > a.btn-whatsapp {
+  color: #16a34a;
+}
+.menu-acoes > :is(a, button).text-status-error,
+.menu-acoes > form > button.text-status-error {
+  color: var(--status-error);
+}
+
+/* Celular: coluna de ações fixa na borda direita da tabela (o ⋮ fica
+   sempre visível, mesmo com a tabela rolada para o lado). */
+@media (max-width: 767px) {
+  .col-acoes {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background: var(--surface-card);
+    padding-left: 0.25rem !important;
+    padding-right: 0.5rem !important;
+    box-shadow: -10px 0 10px -10px rgba(0, 0, 0, 0.25);
+  }
+  thead .col-acoes {
+    background: var(--surface-elevated);
+  }
+}
