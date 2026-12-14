@@ -341,8 +341,8 @@ export async function listarPropostas(status: "PENDENTE" | "RESOLVIDAS" = "PENDE
 export type LinhaDiff = { t: " " | "+" | "-"; l: string };
 
 export function diffLinhas(antes: string, depois: string): LinhaDiff[] {
-  const a = antes.split("\n");
-  const b = depois.split("\n");
+  const a = antes === "" ? [] : antes.split("\n");
+  const b = depois === "" ? [] : depois.split("\n");
   // Corta prefixo e sufixo iguais (barato) antes do LCS.
   let ini = 0;
   while (ini < a.length && ini < b.length && a[ini] === b[ini]) ini++;
