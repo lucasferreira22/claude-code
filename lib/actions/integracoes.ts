@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import { desconectar, renovarAgora } from "@/lib/nobreakads-oauth";
 import { testarConexaoNb, type VisaoAgencia } from "@/lib/nobreakads";
+import { prisma } from "@/lib/prisma";
 
 export type TesteState =
   | { ok?: string; error?: string; visao?: VisaoAgencia; renovado?: boolean }
@@ -39,4 +40,18 @@ export async function testarNobreakAds(
   } catch (e) {
     return { error: e instanceof Error ? e.message : String(e) };
   }
+}
+
+// Corta uma conexão do Claude com o CRM (o conector para de funcionar até
+// ser conectado de novo).
+export async function revogarConexaoClaude(formData: FormData) {
+  const session = await auth();
+  if (!session?.user) return;
+  const id = String(formData.get("id") ?? "");
+  if (!id) return;
+  await prisma.oAuthToken.updateMany({
+    where: { id, revogadoEm: null },
+    data: { revogadoEm: new Date() },
+  });
+  revalidatePath("/integracoes");
 }

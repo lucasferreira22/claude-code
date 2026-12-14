@@ -5,7 +5,9 @@ import {
   statusConexao,
 } from "@/lib/nobreakads-oauth";
 import { redirectUriDe } from "@/lib/nobreakads-redirect";
-import { desconectarNobreakAds } from "@/lib/actions/integracoes";
+import { desconectarNobreakAds, revogarConexaoClaude } from "@/lib/actions/integracoes";
+import { CopiarTexto } from "@/components/copiar-texto";
+import { prisma } from "@/lib/prisma";
 import { NobreakAdsTeste } from "@/components/nobreakads-teste";
 import { formatDateTime } from "@/lib/labels";
 
@@ -23,6 +25,24 @@ export default async function IntegracoesPage({
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
   const proto = h.get("x-forwarded-proto") ?? "https";
   const callback = redirectUriDe(`${proto}://${host}`);
+  const urlConector = `${proto}://${host}/api/mcp`;
+
+  // Conexões ativas do Claude (conector do CRM). Cada autorização é uma linha;
+  // a renovação do acesso acontece na mesma linha.
+  const conexoes = await prisma.oAuthToken.findMany({
+    where: {
+      revogadoEm: null,
+      OR: [{ refreshExpiraEm: { gt: new Date() } }, { accessExpiraEm: { gt: new Date() } }],
+    },
+    orderBy: { criadoEm: "desc" },
+    select: {
+      id: true,
+      criadoEm: true,
+      ultimoUsoEm: true,
+      app: { select: { nome: true } },
+      user: { select: { nome: true } },
+    },
+  });
 
   return (
     <div className="space-y-6">
@@ -119,6 +139,74 @@ export default async function IntegracoesPage({
             {callback}
           </code>
         </div>
+      </section>
+      <section className="card space-y-4 p-6">
+        <div>
+          <h2 className="text-lg font-semibold">
+            Claude{" "}
+            {conexoes.length ? (
+              <span className="badge badge-success align-middle">
+                {conexoes.length} {conexoes.length === 1 ? "conexão" : "conexões"}
+              </span>
+            ) : (
+              <span className="badge badge-warning align-middle">Não conectado</span>
+            )}
+          </h2>
+          <p className="text-sm text-text-secondary">
+            Conecte o CRM ao Claude para perguntar e pedir qualquer coisa do CRM no
+            chat: consultar clientes e financeiro, cadastrar, mover no funil, dar
+            baixa em pagamentos, resolver sugestões do Gestor IA etc.
+          </p>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-xs uppercase tracking-wide text-text-muted">URL do conector</p>
+          <CopiarTexto texto={urlConector} />
+          <ol className="list-decimal space-y-1 pl-5 text-sm text-text-secondary">
+            <li>
+              No Claude, abra Configurações → Conectores → Adicionar conector
+              personalizado.
+            </li>
+            <li>Dê um nome (ex.: CRM Focus Digital) e cole a URL acima.</li>
+            <li>
+              Clique em Conectar: o CRM abre, você entra com seu login e clica em
+              Permitir.
+            </li>
+          </ol>
+          <p className="text-xs text-text-muted">
+            O Claude age em seu nome. Exclusões e alterações em campanhas sempre pedem
+            sua confirmação no chat antes.
+          </p>
+        </div>
+
+        {conexoes.length > 0 && (
+          <div className="border-t border-border-subtle pt-4">
+            <p className="mb-2 text-xs uppercase tracking-wide text-text-muted">
+              Conexões ativas
+            </p>
+            <ul className="divide-y divide-border-subtle">
+              {conexoes.map((c) => (
+                <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
+                  <div className="text-sm">
+                    <p className="font-medium text-text-primary">
+                      {c.app.nome} · {c.user.nome}
+                    </p>
+                    <p className="text-xs text-text-muted">
+                      Conectado em {formatDateTime(c.criadoEm)}
+                      {c.ultimoUsoEm ? ` · último uso ${formatDateTime(c.ultimoUsoEm)}` : " · ainda não usado"}
+                    </p>
+                  </div>
+                  <form action={revogarConexaoClaude}>
+                    <input type="hidden" name="id" value={c.id} />
+                    <button type="submit" className="btn-secondary text-status-error">
+                      Desconectar
+                    </button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
     </div>
   );

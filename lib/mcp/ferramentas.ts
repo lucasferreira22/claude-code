@@ -1,0 +1,1417 @@
+// Ferramentas do conector do CRM no Claude (servidor MCP em /api/mcp).
+// Cada ferramenta valida a entrada (zod), age em nome do usuário que
+// autorizou a conexão e devolve JSON simples (valores em reais, datas
+// AAAA-MM-DD). As regras são as mesmas das telas do CRM.
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { zodToJsonSchema } from "zod-to-json-schema";
+import type { Categoria, PaymentStatus, Prisma, TipoContato } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import {
+  num,
+  proximosVencimentos,
+  summarize,
+  type FinanceClient,
+} from "@/lib/finance";
+import {
+  contagemPorCategoria,
+  custoAvulsasDoMes,
+  diaVencimentoDe,
+  faturamentoAvulsasDoMes,
+  venceEm,
+} from "@/lib/custom-charges";
+import { CATEGORIA_LABELS, STAGE_PRESET_COLORS, currentCompetencia } from "@/lib/labels";
+import { dataVencimentoAtraso, listarAtrasados } from "@/lib/atrasados";
+import { sincronizarCadastro, sincronizarEtapa } from "@/lib/nobreakads-sync";
+import { descreverAcao, acaoSchema } from "@/lib/gestor-ia";
+import { confirmarAcaoSugestao, prepararAcaoSugestao } from "@/lib/gestor-aplicar";
+import { getTarefasOperacional, todoistConfigurado } from "@/lib/todoist";
+
+export type Contexto = { userId: string; userNome: string; origem: string };
+
+export class ErroFerramenta extends Error {}
+
+type Ferramenta = {
+  nome: string;
+  titulo: string;
+  descricao: string;
+  entrada: z.ZodObject<z.ZodRawShape>;
+  somenteLeitura?: boolean;
+  destrutiva?: boolean;
+  executar: (args: any, ctx: Contexto) => Promise<unknown>; // eslint-disable-line @typescript-eslint/no-explicit-any
+};
+
+// ---------------------------------------------------------------------------
+// Utilidades
+// ---------------------------------------------------------------------------
+const dia = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
+const reais = (v: unknown) => {
+  const n = num(v);
+  return n == null ? null : Math.round(n * 100) / 100;
+};
+const normalizar = (s: string) =>
+  s
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+
+function revalidar(...caminhos: string[]) {
+  for (const c of caminhos) {
+    try {
+      revalidatePath(c);
+    } catch {
+      // fora de uma requisição (testes): ignora
+    }
+  }
+}
+
+const competenciaSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}$/, "Use AAAA-MM")
+  .describe("Mês no formato AAAA-MM (padrão: mês atual)");
+const dataSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use AAAA-MM-DD");
+const confirmar = z
+  .boolean()
+  .optional()
+  .describe("Obrigatório true para executar. Só envie depois que o usuário confirmar explicitamente.");
+
+function exigirConfirmacao(c: boolean | undefined, oQue: string) {
+  if (c !== true)
+    throw new ErroFerramenta(
+      `Ação irreversível: ${oQue}. Confirme com o usuário e chame de novo com confirmar=true.`
+    );
+}
+
+// Acha um registro por id ou nome (sem acento/maiúsculas). Nome ambíguo vira
+// erro com as opções, para o Claude perguntar ao usuário.
+function acharPorNome<T extends { id: string }>(
+  itens: T[],
+  ref: string,
+  nomeDe: (t: T) => string,
+  tipo: string
+): T {
+  const porId = itens.find((i) => i.id === ref);
+  if (porId) return porId;
+  const alvo = normalizar(ref);
+  const exatos = itens.filter((i) => normalizar(nomeDe(i)) === alvo);
+  if (exatos.length === 1) return exatos[0];
+  const parecidos = exatos.length ? exatos : itens.filter((i) => normalizar(nomeDe(i)).includes(alvo));
+  if (parecidos.length === 1) return parecidos[0];
+  if (!parecidos.length) throw new ErroFerramenta(`${tipo} "${ref}" não encontrado(a).`);
+  throw new ErroFerramenta(
+    `Mais de um(a) ${tipo} corresponde a "${ref}": ${parecidos
+      .slice(0, 10)
+      .map((p) => `${nomeDe(p)} (id ${p.id})`)
+      .join("; ")}. Use o id.`
+  );
+}
+
+async function acharCliente(ref: string) {
+  const todos = await prisma.client.findMany({ select: { id: true, nomeRazaoSocial: true } });
+  return acharPorNome(todos, ref, (c) => c.nomeRazaoSocial, "Cliente");
+}
+async function acharEtapa(ref: string) {
+  const todas = await prisma.pipelineStage.findMany({ select: { id: true, nome: true, ordem: true } });
+  return acharPorNome(todas, ref, (e) => e.nome, "Etapa");
+}
+async function acharUsuario(ref: string) {
+  const todos = await prisma.user.findMany({ select: { id: true, nome: true, email: true } });
+  const porEmail = todos.find((u) => u.email.toLowerCase() === ref.toLowerCase());
+  return porEmail ?? acharPorNome(todos, ref, (u) => u.nome, "Usuário");
+}
+async function acharAgencia(ref: string) {
+  const todas = await prisma.partnerAgency.findMany({ select: { id: true, nome: true } });
+  return acharPorNome(todas, ref, (a) => a.nome, "Agência");
+}
+async function acharServico(ref: string) {
+  const todos = await prisma.service.findMany({ select: { id: true, nome: true } });
+  return acharPorNome(todos, ref, (s) => s.nome, "Serviço");
+}
+async function acharCategoriaAvulsa(ref: string) {
+  const todas = await prisma.chargeCategory.findMany({ select: { id: true, nome: true } });
+  return acharPorNome(todas, ref, (c) => c.nome, "Aba de cobrança");
+}
+
+const financeSelect = {
+  id: true,
+  nomeRazaoSocial: true,
+  categoria: true,
+  stageId: true,
+  stage: { select: { contaComoAtivo: true } },
+  tipoRelacao: true,
+  valorMensal: true,
+  custoMensal: true,
+  diaVencimento: true,
+  dataRenovacao: true,
+  valorRenovacao: true,
+} as const;
+
+async function clientesFinanceiros(): Promise<FinanceClient[]> {
+  const rows = await prisma.client.findMany({ select: financeSelect });
+  return rows.map((r) => ({ ...r, contaComoAtivo: r.stage?.contaComoAtivo ?? false }));
+}
+
+const url = (ctx: Contexto, caminho: string) => `${ctx.origem}${caminho}`;
+
+// ---------------------------------------------------------------------------
+// Campos do cliente (criar/atualizar)
+// ---------------------------------------------------------------------------
+const camposCliente = {
+  categoria: z.enum(["RECORRENTE", "PONTUAL", "HOSPEDAGEM"]).optional(),
+  tipo_relacao: z.enum(["DIRETO", "PARCERIA"]).optional().describe("DIRETO (padrão) ou PARCERIA (via agência)"),
+  agencia: z.string().nullable().optional().describe("Agência parceira (nome ou id), quando PARCERIA"),
+  responsavel: z.string().nullable().optional().describe("Responsável interno (nome, e-mail ou id)"),
+  etapa: z.string().optional().describe("Etapa do funil (nome ou id)"),
+  nicho: z.string().nullable().optional(),
+  cnpj: z.string().nullable().optional(),
+  cidade: z.string().nullable().optional(),
+  estado: z.string().nullable().optional(),
+  valor_mensal: z.number().nonnegative().nullable().optional().describe("Mensalidade em reais"),
+  custo_mensal: z.number().nonnegative().nullable().optional().describe("Custo mensal em reais"),
+  dia_vencimento: z.number().int().min(1).max(31).nullable().optional(),
+  data_inicio_contrato: dataSchema.nullable().optional(),
+  data_fim_contrato: dataSchema.nullable().optional(),
+  possui_hospedagem: z.boolean().optional(),
+  data_renovacao: dataSchema.nullable().optional().describe("Próxima renovação da hospedagem"),
+  valor_renovacao: z.number().nonnegative().nullable().optional().describe("Valor anual da hospedagem"),
+  meta_ad_account_id: z.string().nullable().optional(),
+  observacoes: z.string().nullable().optional(),
+  whatsapp: z.string().nullable().optional().describe("Vazio ou null remove"),
+  telefone: z.string().nullable().optional(),
+  email: z.string().nullable().optional(),
+  servicos: z.array(z.string()).optional().describe("Lista completa de serviços (nomes ou ids); substitui os atuais"),
+};
+
+type CamposCliente = { [K in keyof typeof camposCliente]?: z.infer<(typeof camposCliente)[K]> };
+
+async function dadosCliente(a: CamposCliente) {
+  const d: Prisma.ClientUncheckedUpdateInput = {};
+  const vazio = (v: string | null | undefined) => (v == null || v.trim() === "" ? null : v.trim());
+  if (a.categoria !== undefined) d.categoria = a.categoria;
+  if (a.tipo_relacao !== undefined) d.tipoRelacao = a.tipo_relacao;
+  if (a.agencia !== undefined) d.partnerAgencyId = a.agencia ? (await acharAgencia(a.agencia)).id : null;
+  if (a.responsavel !== undefined) d.responsavelId = a.responsavel ? (await acharUsuario(a.responsavel)).id : null;
+  for (const [campo, chave] of [
+    ["nicho", "nicho"],
+    ["cnpj", "cnpj"],
+    ["cidade", "cidade"],
+    ["estado", "estado"],
+    ["meta_ad_account_id", "metaAdAccountId"],
+    ["observacoes", "observacoes"],
+  ] as const)
+    if (a[campo] !== undefined) (d as Record<string, unknown>)[chave] = vazio(a[campo]);
+  if (a.valor_mensal !== undefined) d.valorMensal = a.valor_mensal;
+  if (a.custo_mensal !== undefined) d.custoMensal = a.custo_mensal;
+  if (a.dia_vencimento !== undefined) d.diaVencimento = a.dia_vencimento;
+  if (a.data_inicio_contrato !== undefined)
+    d.dataInicioContrato = a.data_inicio_contrato ? new Date(a.data_inicio_contrato) : null;
+  if (a.data_fim_contrato !== undefined) d.dataFimContrato = a.data_fim_contrato ? new Date(a.data_fim_contrato) : null;
+  if (a.possui_hospedagem !== undefined) d.possuiHospedagem = a.possui_hospedagem;
+  if (a.data_renovacao !== undefined) d.dataRenovacao = a.data_renovacao ? new Date(a.data_renovacao) : null;
+  if (a.valor_renovacao !== undefined) d.valorRenovacao = a.valor_renovacao;
+  return d;
+}
+
+async function servicosIds(lista: string[]) {
+  const ids: string[] = [];
+  for (const s of lista) ids.push((await acharServico(s)).id);
+  return [...new Set(ids)];
+}
+
+const CONTATOS: [keyof CamposCliente, TipoContato][] = [
+  ["whatsapp", "WHATSAPP"],
+  ["telefone", "TELEFONE"],
+  ["email", "EMAIL"],
+];
+
+// ---------------------------------------------------------------------------
+// Ferramentas
+// ---------------------------------------------------------------------------
+export const FERRAMENTAS: Ferramenta[] = [
+  // ===================== LEITURA =====================
+  {
+    nome: "crm_resumo",
+    titulo: "Resumo do CRM (painel)",
+    descricao:
+      "Visão geral como no Painel: faturamento, custo e lucro do mês, clientes ativos por categoria, pagamentos atrasados, próximos vencimentos (14 dias) e sugestões pendentes do Gestor IA.",
+    entrada: z.object({}),
+    somenteLeitura: true,
+    async executar(_a, ctx) {
+      const competencia = currentCompetencia();
+      const [clients, pagamentos, avulsas, pendentesGestor] = await Promise.all([
+        clientesFinanceiros(),
+        prisma.payment.findMany({ where: { competencia }, select: { clientId: true, valor: true, valorPago: true, status: true } }),
+        prisma.customCharge.findMany({
+          where: { ativo: true },
+          select: { clientId: true, valor: true, custo: true, tipo: true, recorrencia: true, primeiroVencimento: true, ativo: true },
+        }),
+        prisma.gestorSugestao.count({ where: { status: "PENDENTE" } }),
+      ]);
+      const resumo = summarize(clients, new Map(pagamentos.map((p) => [p.clientId, Number(p.valor)])));
+      const avulsasMes = faturamentoAvulsasDoMes(avulsas, competencia);
+      const faturamento = resumo.faturamentoMensal + avulsasMes;
+      const custo = resumo.custoMensal + custoAvulsasDoMes(avulsas, competencia);
+      const contagem = contagemPorCategoria(resumo.idsPorCategoria, avulsas, competencia);
+      const atrasados = await listarAtrasados(competencia, clients);
+      const recebido = pagamentos.reduce((t, p) => t + (p.status === "PAGO" ? Number(p.valor) : Number(p.valorPago ?? 0)), 0);
+      return {
+        competencia,
+        faturamentoDoMes: reais(faturamento),
+        dosQuaisCobrancasAvulsas: reais(avulsasMes),
+        custoDoMes: reais(custo),
+        lucroDoMes: reais(faturamento - custo),
+        clientesAtivosPorCategoria: Object.fromEntries(
+          (Object.keys(contagem) as Categoria[]).map((c) => [CATEGORIA_LABELS[c], contagem[c]])
+        ),
+        mensalidadesDoMes: {
+          lancadas: pagamentos.length,
+          valorLancado: reais(pagamentos.reduce((t, p) => t + Number(p.valor), 0)),
+          recebido: reais(recebido),
+        },
+        pagamentosAtrasados: {
+          quantidade: atrasados.length,
+          total: reais(atrasados.reduce((t, a) => t + a.valor, 0)),
+          itens: atrasados.slice(0, 30).map((a) => ({
+            cliente: a.clienteNome,
+            clienteId: a.clienteId,
+            tipo: a.label,
+            competencia: a.competencia,
+            venceuEm: dia(new Date(dataVencimentoAtraso(a))),
+            valorEmAberto: reais(a.valor),
+          })),
+        },
+        proximosVencimentos14Dias: proximosVencimentos(clients, 14).map((v) => ({
+          cliente: v.nome,
+          clienteId: v.clientId,
+          tipo: v.tipo === "MENSAL" ? "Mensalidade" : "Renovação de hospedagem",
+          data: dia(v.data),
+          emDias: v.emDias,
+          valor: reais(v.valor),
+        })),
+        sugestoesPendentesGestorIA: pendentesGestor,
+        painel: url(ctx, "/painel"),
+      };
+    },
+  },
+  {
+    nome: "clientes_buscar",
+    titulo: "Buscar clientes",
+    descricao:
+      "Lista clientes com filtros (nome, categoria, etapa, tipo de relação, nicho, responsável, só ativos). Use antes de agir num cliente para pegar o id.",
+    entrada: z.object({
+      busca: z.string().optional().describe("Trecho do nome/razão social"),
+      categoria: z.enum(["RECORRENTE", "PONTUAL", "HOSPEDAGEM"]).optional(),
+      etapa: z.string().optional().describe("Nome ou id da etapa do funil"),
+      tipo_relacao: z.enum(["DIRETO", "PARCERIA"]).optional(),
+      nicho: z.string().optional(),
+      responsavel: z.string().optional().describe("Nome, e-mail ou id"),
+      somente_ativos: z.boolean().optional().describe("Só clientes em etapas que contam como ativo"),
+      com_hospedagem: z.boolean().optional(),
+      limite: z.number().int().min(1).max(500).optional().describe("Padrão 100"),
+    }),
+    somenteLeitura: true,
+    async executar(a, ctx) {
+      const where: Prisma.ClientWhereInput = {};
+      if (a.busca) where.nomeRazaoSocial = { contains: a.busca, mode: "insensitive" };
+      if (a.categoria) where.categoria = a.categoria;
+      if (a.etapa) where.stageId = (await acharEtapa(a.etapa)).id;
+      if (a.tipo_relacao) where.tipoRelacao = a.tipo_relacao;
+      if (a.nicho) where.nicho = { contains: a.nicho, mode: "insensitive" };
+      if (a.responsavel) where.responsavelId = (await acharUsuario(a.responsavel)).id;
+      if (a.somente_ativos) where.stage = { contaComoAtivo: true };
+      if (a.com_hospedagem !== undefined) where.possuiHospedagem = a.com_hospedagem;
+      const [total, rows] = await Promise.all([
+        prisma.client.count({ where }),
+        prisma.client.findMany({
+          where,
+          orderBy: { nomeRazaoSocial: "asc" },
+          take: a.limite ?? 100,
+          select: {
+            id: true,
+            nomeRazaoSocial: true,
+            categoria: true,
+            tipoRelacao: true,
+            nicho: true,
+            cidade: true,
+            estado: true,
+            valorMensal: true,
+            diaVencimento: true,
+            possuiHospedagem: true,
+            dataRenovacao: true,
+            stage: { select: { nome: true, contaComoAtivo: true } },
+            responsavel: { select: { nome: true } },
+            partnerAgency: { select: { nome: true } },
+          },
+        }),
+      ]);
+      return {
+        total,
+        mostrando: rows.length,
+        clientes: rows.map((c) => ({
+          id: c.id,
+          nome: c.nomeRazaoSocial,
+          categoria: c.categoria,
+          etapa: c.stage?.nome ?? null,
+          ativo: c.stage?.contaComoAtivo ?? false,
+          tipoRelacao: c.tipoRelacao,
+          agencia: c.partnerAgency?.nome ?? null,
+          nicho: c.nicho,
+          cidade: [c.cidade, c.estado].filter(Boolean).join("/") || null,
+          mensalidade: reais(c.valorMensal),
+          diaVencimento: c.diaVencimento,
+          hospedagem: c.possuiHospedagem ? { renovacao: dia(c.dataRenovacao) } : null,
+          responsavel: c.responsavel?.nome ?? null,
+          url: url(ctx, `/clientes/${c.id}`),
+        })),
+      };
+    },
+  },
+  {
+    nome: "cliente_detalhes",
+    titulo: "Detalhes de um cliente",
+    descricao:
+      "Ficha completa de um cliente: cadastro, contatos, serviços, financeiro (mensalidades dos últimos 12 meses e cobranças avulsas), hospedagem, notas, histórico de etapas e sugestões do Gestor IA.",
+    entrada: z.object({ cliente: z.string().describe("Nome ou id do cliente") }),
+    somenteLeitura: true,
+    async executar(a, ctx) {
+      const { id } = await acharCliente(a.cliente);
+      const c = await prisma.client.findUniqueOrThrow({
+        where: { id },
+        include: {
+          stage: { select: { nome: true, contaComoAtivo: true } },
+          responsavel: { select: { nome: true } },
+          partnerAgency: { select: { id: true, nome: true } },
+          contatos: true,
+          servicos: { include: { service: { select: { nome: true } } } },
+          notas: { orderBy: { criadoEm: "desc" }, take: 30, include: { autor: { select: { nome: true } } } },
+          statusHistory: { orderBy: { dataMudanca: "desc" }, take: 20 },
+          pagamentos: { orderBy: { competencia: "desc" }, take: 12 },
+          cobrancasAvulsas: { include: { category: { select: { nome: true } }, pagamentos: true } },
+          sugestoesGestor: { where: { status: "PENDENTE" }, orderBy: { criadoEm: "desc" } },
+        },
+      });
+      return {
+        id: c.id,
+        nome: c.nomeRazaoSocial,
+        url: url(ctx, `/clientes/${c.id}`),
+        categoria: c.categoria,
+        etapa: c.stage?.nome ?? null,
+        ativo: c.stage?.contaComoAtivo ?? false,
+        tipoRelacao: c.tipoRelacao,
+        agencia: c.partnerAgency?.nome ?? null,
+        responsavel: c.responsavel?.nome ?? null,
+        cnpj: c.cnpj,
+        nicho: c.nicho,
+        cidade: c.cidade,
+        estado: c.estado,
+        contrato: { inicio: dia(c.dataInicioContrato), fim: dia(c.dataFimContrato) },
+        mensalidade: reais(c.valorMensal),
+        custoMensal: reais(c.custoMensal),
+        diaVencimento: c.diaVencimento,
+        hospedagem: {
+          possui: c.possuiHospedagem,
+          proximaRenovacao: dia(c.dataRenovacao),
+          valorAnual: reais(c.valorRenovacao),
+        },
+        metaAdAccountId: c.metaAdAccountId,
+        nobreakAdsVinculado: Boolean(c.nobreakAdsClientId),
+        observacoes: c.observacoes,
+        contatos: c.contatos.map((k) => ({ tipo: k.tipo, valor: k.valor })),
+        servicos: c.servicos.map((s) => s.service.nome),
+        mensalidades: c.pagamentos.map((p) => ({
+          id: p.id,
+          competencia: p.competencia,
+          valor: reais(p.valor),
+          recebido: reais(p.status === "PAGO" ? p.valor : p.valorPago),
+          status: p.status,
+          pagoEm: dia(p.pagoEm),
+        })),
+        cobrancasAvulsas: c.cobrancasAvulsas.map((k) => ({
+          id: k.id,
+          aba: k.category.nome,
+          descricao: k.descricao,
+          valor: reais(k.valor),
+          custo: reais(k.custo),
+          tipo: k.tipo,
+          recorrencia: k.recorrencia,
+          primeiroVencimento: dia(k.primeiroVencimento),
+          ativa: k.ativo,
+          pagamentos: k.pagamentos.map((p) => ({ competencia: p.competencia, status: p.status, recebido: reais(p.valorPago) })),
+        })),
+        notas: c.notas.map((n) => ({ id: n.id, em: n.criadoEm.toISOString(), autor: n.autor?.nome ?? null, texto: n.conteudo })),
+        historicoEtapas: c.statusHistory.map((h) => ({ em: h.dataMudanca.toISOString(), de: h.etapaAnterior, para: h.etapaNova })),
+        sugestoesPendentesGestorIA: c.sugestoesGestor.map((s) => ({
+          id: s.id,
+          prioridade: s.prioridade,
+          plataforma: s.plataforma,
+          titulo: s.titulo,
+        })),
+      };
+    },
+  },
+  {
+    nome: "funil_listar",
+    titulo: "Etapas do funil",
+    descricao: "Lista as etapas do funil comercial (Kanban) em ordem, com quantos clientes há em cada uma e as configurações.",
+    entrada: z.object({ incluir_clientes: z.boolean().optional().describe("Lista os clientes de cada etapa") }),
+    somenteLeitura: true,
+    async executar(a, ctx) {
+      const etapas = await prisma.pipelineStage.findMany({
+        orderBy: { ordem: "asc" },
+        include: {
+          _count: { select: { clientes: true } },
+          clientes: a.incluir_clientes ? { select: { id: true, nomeRazaoSocial: true }, orderBy: { nomeRazaoSocial: "asc" } } : false,
+        },
+      });
+      return {
+        etapas: etapas.map((e) => ({
+          id: e.id,
+          nome: e.nome,
+          ordem: e.ordem,
+          cor: e.cor,
+          contaComoAtivo: e.contaComoAtivo,
+          pausaNoNobreakAds: e.pausaNobreakAds,
+          clientes: e._count.clientes,
+          ...(a.incluir_clientes ? { lista: (e.clientes ?? []).map((c) => ({ id: c.id, nome: c.nomeRazaoSocial })) } : {}),
+        })),
+        kanban: url(ctx, "/comercial"),
+      };
+    },
+  },
+  {
+    nome: "cobrancas_mensais_listar",
+    titulo: "Cobranças recorrentes do mês",
+    descricao:
+      "Mensalidades (cobranças recorrentes) de um mês: status, valor, quanto já foi recebido e se está atrasada. Se vier vazio, as cobranças do mês ainda não foram geradas (cobrancas_gerar_mes).",
+    entrada: z.object({ competencia: competenciaSchema.optional() }),
+    somenteLeitura: true,
+    async executar(a, ctx) {
+      const competencia = a.competencia ?? currentCompetencia();
+      const hoje = new Date();
+      const atual = currentCompetencia(hoje);
+      const rows = await prisma.payment.findMany({
+        where: { competencia },
+        orderBy: [{ client: { diaVencimento: "asc" } }, { client: { nomeRazaoSocial: "asc" } }],
+        include: { client: { select: { id: true, nomeRazaoSocial: true, diaVencimento: true } } },
+      });
+      const itens = rows.map((p) => {
+        const atrasada =
+          p.status === "PENDENTE" &&
+          (competencia < atual || (competencia === atual && p.client.diaVencimento != null && hoje.getDate() > p.client.diaVencimento));
+        return {
+          cobrancaId: p.id,
+          cliente: p.client.nomeRazaoSocial,
+          clienteId: p.client.id,
+          diaVencimento: p.client.diaVencimento,
+          valor: reais(p.valor),
+          recebido: reais(p.status === "PAGO" ? p.valor : p.valorPago),
+          status: p.status === "PAGO" ? "PAGO" : p.valorPago ? "PARCIAL" : atrasada ? "ATRASADO" : "PENDENTE",
+        };
+      });
+      return {
+        competencia,
+        total: reais(itens.reduce((t, i) => t + (i.valor ?? 0), 0)),
+        recebido: reais(itens.reduce((t, i) => t + (i.recebido ?? 0), 0)),
+        quantidade: itens.length,
+        itens,
+        tela: url(ctx, `/financeiro/cobrancas?mes=${competencia}`),
+      };
+    },
+  },
+  {
+    nome: "pagamentos_atrasados",
+    titulo: "Pagamentos atrasados",
+    descricao:
+      "Tudo que está vencido e não pago: mensalidades, cobranças avulsas e renovações de hospedagem, do mais atrasado para o mais recente.",
+    entrada: z.object({}),
+    somenteLeitura: true,
+    async executar() {
+      const atrasados = await listarAtrasados(currentCompetencia(), await clientesFinanceiros());
+      return {
+        quantidade: atrasados.length,
+        total: reais(atrasados.reduce((t, a) => t + a.valor, 0)),
+        itens: atrasados.map((a) => ({
+          cliente: a.clienteNome,
+          clienteId: a.clienteId,
+          tipo: a.label,
+          competencia: a.competencia,
+          venceuEm: dia(new Date(dataVencimentoAtraso(a))),
+          valorEmAberto: reais(a.valor),
+        })),
+      };
+    },
+  },
+  {
+    nome: "cobrancas_avulsas_listar",
+    titulo: "Cobranças avulsas",
+    descricao:
+      "Abas de cobranças avulsas (ex.: Criação de Sites) com as cobranças de cada uma e a situação no mês informado (vence no mês? paga?).",
+    entrada: z.object({
+      aba: z.string().optional().describe("Nome ou id da aba; sem informar, lista todas"),
+      competencia: competenciaSchema.optional(),
+    }),
+    somenteLeitura: true,
+    async executar(a, ctx) {
+      const competencia = a.competencia ?? currentCompetencia();
+      const where = a.aba ? { id: (await acharCategoriaAvulsa(a.aba)).id } : {};
+      const abas = await prisma.chargeCategory.findMany({
+        where,
+        orderBy: [{ ordem: "asc" }, { criadoEm: "asc" }],
+        include: {
+          cobrancas: {
+            orderBy: { criadoEm: "asc" },
+            include: {
+              client: { select: { id: true, nomeRazaoSocial: true } },
+              pagamentos: { where: { competencia } },
+            },
+          },
+        },
+      });
+      return {
+        competencia,
+        abas: abas.map((ab) => ({
+          id: ab.id,
+          nome: ab.nome,
+          ativa: ab.ativo,
+          url: url(ctx, `/financeiro/avulsas/${ab.id}`),
+          cobrancas: ab.cobrancas.map((c) => {
+            const pg = c.pagamentos[0];
+            return {
+              cobrancaId: c.id,
+              cliente: c.client.nomeRazaoSocial,
+              clienteId: c.client.id,
+              descricao: c.descricao,
+              valor: reais(c.valor),
+              custo: reais(c.custo),
+              tipo: c.tipo,
+              recorrencia: c.recorrencia,
+              primeiroVencimento: dia(c.primeiroVencimento),
+              diaVencimento: diaVencimentoDe(c),
+              ativa: c.ativo,
+              venceNoMes: venceEm(c, competencia),
+              statusNoMes: pg?.status ?? (venceEm(c, competencia) ? "PENDENTE" : null),
+              recebidoNoMes: reais(pg?.status === "PAGO" ? c.valor : pg?.valorPago),
+            };
+          }),
+        })),
+      };
+    },
+  },
+  {
+    nome: "hospedagens_listar",
+    titulo: "Hospedagens",
+    descricao: "Clientes com hospedagem/domínio: valor anual, próxima renovação e quantos dias faltam (negativo = vencida).",
+    entrada: z.object({}),
+    somenteLeitura: true,
+    async executar(_a, ctx) {
+      const rows = await prisma.client.findMany({
+        where: { OR: [{ possuiHospedagem: true }, { dataRenovacao: { not: null } }] },
+        orderBy: { dataRenovacao: "asc" },
+        select: { id: true, nomeRazaoSocial: true, categoria: true, valorRenovacao: true, dataRenovacao: true, possuiHospedagem: true },
+      });
+      const hoje = new Date(new Date().toDateString()).getTime();
+      return {
+        quantidade: rows.length,
+        totalAnual: reais(rows.reduce((t, r) => t + (num(r.valorRenovacao) ?? 0), 0)),
+        itens: rows.map((r) => ({
+          clienteId: r.id,
+          cliente: r.nomeRazaoSocial,
+          categoria: r.categoria,
+          valorAnual: reais(r.valorRenovacao),
+          proximaRenovacao: dia(r.dataRenovacao),
+          emDias: r.dataRenovacao
+            ? Math.round((new Date(r.dataRenovacao.toISOString().slice(0, 10) + "T12:00:00").getTime() - hoje) / 86_400_000)
+            : null,
+        })),
+        tela: url(ctx, "/financeiro/hospedagens"),
+      };
+    },
+  },
+  {
+    nome: "cadastros_listar",
+    titulo: "Serviços, agências e equipe",
+    descricao: "Lista o catálogo de serviços, as agências parceiras (com quantos clientes cada) e os usuários da equipe.",
+    entrada: z.object({ tipo: z.enum(["servicos", "agencias", "equipe", "todos"]).optional().describe("Padrão: todos") }),
+    somenteLeitura: true,
+    async executar(a) {
+      const tipo = a.tipo ?? "todos";
+      const out: Record<string, unknown> = {};
+      if (tipo === "servicos" || tipo === "todos") {
+        const s = await prisma.service.findMany({
+          orderBy: [{ ordem: "asc" }, { nome: "asc" }],
+          include: { parent: { select: { nome: true } }, _count: { select: { clientes: true } } },
+        });
+        out.servicos = s.map((x) => ({
+          id: x.id,
+          nome: x.nome,
+          descricao: x.descricao,
+          ativo: x.ativo,
+          categoriaPai: x.parent?.nome ?? null,
+          clientes: x._count.clientes,
+        }));
+      }
+      if (tipo === "agencias" || tipo === "todos") {
+        const ag = await prisma.partnerAgency.findMany({ orderBy: { nome: "asc" }, include: { _count: { select: { clientes: true } } } });
+        out.agencias = ag.map((x) => ({
+          id: x.id,
+          nome: x.nome,
+          contato: { nome: x.contatoNome, email: x.contatoEmail, telefone: x.contatoTelefone },
+          observacoes: x.observacoes,
+          clientes: x._count.clientes,
+        }));
+      }
+      if (tipo === "equipe" || tipo === "todos") {
+        const u = await prisma.user.findMany({
+          orderBy: { nome: "asc" },
+          select: { id: true, nome: true, email: true, _count: { select: { clientesResponsavel: true } } },
+        });
+        out.equipe = u.map((x) => ({ id: x.id, nome: x.nome, email: x.email, clientesResponsavel: x._count.clientesResponsavel }));
+      }
+      return out;
+    },
+  },
+  {
+    nome: "gestor_sugestoes_listar",
+    titulo: "Sugestões do Gestor IA",
+    descricao:
+      "Sugestões do Gestor de tráfego IA (otimizações de campanhas/criativos), com a ação pronta quando houver (botão Aplicar), notas e o resumo da última análise.",
+    entrada: z.object({
+      status: z.enum(["PENDENTE", "FEITA", "DESCARTADA", "TODAS"]).optional().describe("Padrão: PENDENTE"),
+      cliente: z.string().optional().describe("Nome ou id do cliente"),
+      limite: z.number().int().min(1).max(300).optional(),
+    }),
+    somenteLeitura: true,
+    async executar(a, ctx) {
+      const where: Prisma.GestorSugestaoWhereInput = {};
+      const st = a.status ?? "PENDENTE";
+      if (st !== "TODAS") where.status = st;
+      if (a.cliente) where.clientId = (await acharCliente(a.cliente)).id;
+      const [ultima, s] = await Promise.all([
+        prisma.gestorAnalise.findFirst({ orderBy: { rodadaEm: "desc" }, select: { rodadaEm: true, resumo: true } }),
+        prisma.gestorSugestao.findMany({
+          where,
+          orderBy: [{ criadoEm: "desc" }],
+          take: a.limite ?? 100,
+          include: { notas: { select: { texto: true, geral: true } } },
+        }),
+      ]);
+      return {
+        ultimaAnalise: ultima ? { em: ultima.rodadaEm.toISOString(), resumo: ultima.resumo } : null,
+        quantidade: s.length,
+        sugestoes: s.map((x) => {
+          const acao = acaoSchema.safeParse(x.acao);
+          return {
+            id: x.id,
+            cliente: x.clienteNome,
+            clienteId: x.clientId,
+            plataforma: x.plataforma,
+            prioridade: x.prioridade,
+            categoria: x.categoria,
+            titulo: x.titulo,
+            detalhe: x.detalhe,
+            status: x.aplicadaEm ? "APLICADA" : x.status,
+            acaoAplicavel: acao.success ? descreverAcao(acao.data) : null,
+            notas: x.notas.map((n) => (n.geral ? `[todos os clientes] ${n.texto}` : n.texto)),
+          };
+        }),
+        tela: url(ctx, "/gestor-ia"),
+      };
+    },
+  },
+  {
+    nome: "tarefas_listar",
+    titulo: "Tarefas (Todoist)",
+    descricao: "Demandas pendentes do projeto Operacional no Todoist, por cliente (somente leitura).",
+    entrada: z.object({ cliente: z.string().optional().describe("Filtra pelo nome do cliente") }),
+    somenteLeitura: true,
+    async executar(a) {
+      if (!todoistConfigurado()) return { aviso: "Todoist não está configurado no CRM." };
+      const t = await getTarefasOperacional();
+      const alvo = a.cliente ? normalizar(a.cliente) : null;
+      const por = t.porCliente.filter((c) => !alvo || c.nomeNorm.includes(alvo));
+      return {
+        clientes: por.map((c) => ({
+          cliente: c.nome,
+          pendentes: c.pendentes.map((d) => ({ titulo: d.titulo, vence: d.due, emDias: d.emDias, url: d.url })),
+        })),
+      };
+    },
+  },
+
+  // ===================== AÇÕES: CLIENTES E FUNIL =====================
+  {
+    nome: "cliente_criar",
+    titulo: "Cadastrar cliente",
+    descricao:
+      "Cadastra um cliente. Recorrentes também são cadastrados no NoBreakAds (como na tela). Sem etapa, entra na primeira etapa do funil.",
+    entrada: z.object({ nome: z.string().min(1).describe("Nome / razão social"), ...camposCliente }),
+    async executar(a, ctx) {
+      const dados = await dadosCliente(a);
+      const tipoRelacao = a.tipo_relacao ?? "DIRETO";
+      if (tipoRelacao === "PARCERIA" && !dados.partnerAgencyId) throw new ErroFerramenta("Informe a agência parceira.");
+      const etapa = a.etapa
+        ? await acharEtapa(a.etapa)
+        : await prisma.pipelineStage.findFirst({ orderBy: { ordem: "asc" }, select: { id: true, nome: true } });
+      const contatos = CONTATOS.filter(([k]) => typeof a[k] === "string" && (a[k] as string).trim()).map(([k, tipo]) => ({
+        tipo,
+        valor: (a[k] as string).trim(),
+      }));
+      const servicos = a.servicos ? await servicosIds(a.servicos) : [];
+      const c = await prisma.client.create({
+        data: {
+          ...(dados as Prisma.ClientUncheckedCreateInput),
+          nomeRazaoSocial: a.nome.trim(),
+          tipoRelacao,
+          partnerAgencyId: tipoRelacao === "PARCERIA" ? (dados.partnerAgencyId as string) : null,
+          stageId: etapa?.id ?? null,
+          servicos: { create: servicos.map((serviceId) => ({ serviceId })) },
+          contatos: { create: contatos },
+          statusHistory: { create: { etapaAnterior: null, etapaNova: etapa?.nome ?? "—", alteradoPorId: ctx.userId } },
+        },
+      });
+      const sync = await sincronizarCadastro(c.id);
+      revalidar("/clientes", "/painel", "/comercial");
+      return { ok: true, id: c.id, url: url(ctx, `/clientes/${c.id}`), nobreakAds: sync?.mensagem ?? null };
+    },
+  },
+  {
+    nome: "cliente_atualizar",
+    titulo: "Alterar cliente",
+    descricao:
+      "Altera só os campos informados de um cliente (null limpa o campo). Contatos informados substituem o daquele tipo; 'servicos' substitui a lista inteira. Mudar a etapa registra no histórico e pausa/reativa no NoBreakAds como no Kanban.",
+    entrada: z.object({
+      cliente: z.string().describe("Nome ou id do cliente"),
+      nome: z.string().min(1).optional().describe("Novo nome"),
+      ...camposCliente,
+    }),
+    async executar(a, ctx) {
+      const { id } = await acharCliente(a.cliente);
+      const atual = await prisma.client.findUniqueOrThrow({
+        where: { id },
+        select: { stageId: true, tipoRelacao: true, partnerAgencyId: true, stage: { select: { nome: true } } },
+      });
+      const dados = await dadosCliente(a);
+      if (a.nome) dados.nomeRazaoSocial = a.nome.trim();
+      const tipoFinal = (dados.tipoRelacao as string | undefined) ?? atual.tipoRelacao;
+      if (tipoFinal === "PARCERIA" && !(dados.partnerAgencyId ?? atual.partnerAgencyId))
+        throw new ErroFerramenta("Cliente de parceria precisa de agência.");
+      if (tipoFinal === "DIRETO") dados.partnerAgencyId = null;
+      const etapa = a.etapa ? await acharEtapa(a.etapa) : null;
+      const mudouEtapa = Boolean(etapa && etapa.id !== atual.stageId);
+      if (etapa) dados.stageId = etapa.id;
+
+      await prisma.$transaction(async (tx) => {
+        await tx.client.update({ where: { id }, data: dados });
+        for (const [k, tipo] of CONTATOS) {
+          if (a[k] === undefined) continue;
+          await tx.clientContact.deleteMany({ where: { clientId: id, tipo } });
+          const v = typeof a[k] === "string" ? (a[k] as string).trim() : "";
+          if (v) await tx.clientContact.create({ data: { clientId: id, tipo, valor: v } });
+        }
+        if (a.servicos) {
+          const ids = await servicosIds(a.servicos);
+          await tx.clientService.deleteMany({ where: { clientId: id } });
+          if (ids.length) await tx.clientService.createMany({ data: ids.map((serviceId) => ({ clientId: id, serviceId })) });
+        }
+        if (mudouEtapa)
+          await tx.clientStatusHistory.create({
+            data: { clientId: id, etapaAnterior: atual.stage?.nome ?? null, etapaNova: etapa!.nome, alteradoPorId: ctx.userId },
+          });
+      });
+      const sync = mudouEtapa ? await sincronizarEtapa(id, atual.stageId, etapa!.id) : null;
+      revalidar("/clientes", `/clientes/${id}`, "/painel", "/comercial", "/financeiro");
+      return { ok: true, id, url: url(ctx, `/clientes/${id}`), nobreakAds: sync?.mensagem ?? null };
+    },
+  },
+  {
+    nome: "cliente_mover_etapa",
+    titulo: "Mover cliente no funil",
+    descricao:
+      "Move o cliente para outra etapa do funil (como arrastar no Kanban). Registra no histórico; entrar/sair de etapa de pausa desativa/reativa o cliente no NoBreakAds.",
+    entrada: z.object({ cliente: z.string(), etapa: z.string().describe("Nome ou id da etapa") }),
+    async executar(a, ctx) {
+      const { id } = await acharCliente(a.cliente);
+      const etapa = await acharEtapa(a.etapa);
+      const atual = await prisma.client.findUniqueOrThrow({
+        where: { id },
+        select: { stageId: true, stage: { select: { nome: true } } },
+      });
+      if (atual.stageId === etapa.id) return { ok: true, aviso: `O cliente já está em "${etapa.nome}".` };
+      await prisma.$transaction([
+        prisma.client.update({ where: { id }, data: { stageId: etapa.id } }),
+        prisma.clientStatusHistory.create({
+          data: { clientId: id, etapaAnterior: atual.stage?.nome ?? null, etapaNova: etapa.nome, alteradoPorId: ctx.userId },
+        }),
+      ]);
+      const sync = await sincronizarEtapa(id, atual.stageId, etapa.id);
+      revalidar("/comercial", "/clientes", `/clientes/${id}`, "/painel", "/financeiro");
+      return { ok: true, de: atual.stage?.nome ?? null, para: etapa.nome, nobreakAds: sync?.mensagem ?? null };
+    },
+  },
+  {
+    nome: "cliente_excluir",
+    titulo: "Excluir cliente",
+    descricao:
+      "Exclui o cliente e TUDO dele (contatos, notas, cobranças, histórico). Irreversível: confirme com o usuário antes.",
+    entrada: z.object({ cliente: z.string(), confirmar }),
+    destrutiva: true,
+    async executar(a) {
+      const c = await acharCliente(a.cliente);
+      exigirConfirmacao(a.confirmar, `excluir o cliente "${c.nomeRazaoSocial}" e todos os dados dele`);
+      await prisma.client.delete({ where: { id: c.id } });
+      revalidar("/clientes", "/painel", "/comercial", "/financeiro");
+      return { ok: true, excluido: c.nomeRazaoSocial };
+    },
+  },
+  {
+    nome: "cliente_nota",
+    titulo: "Notas do cliente",
+    descricao: "Adiciona uma nota no histórico do cliente (registro de interação) ou exclui uma nota pelo id.",
+    entrada: z.object({
+      acao: z.enum(["adicionar", "excluir"]),
+      cliente: z.string().optional().describe("Obrigatório para adicionar"),
+      texto: z.string().max(5000).optional(),
+      nota_id: z.string().optional().describe("Obrigatório para excluir"),
+      confirmar,
+    }),
+    async executar(a, ctx) {
+      if (a.acao === "adicionar") {
+        if (!a.cliente || !a.texto?.trim()) throw new ErroFerramenta("Informe cliente e texto.");
+        const { id } = await acharCliente(a.cliente);
+        const n = await prisma.clientNote.create({ data: { clientId: id, conteudo: a.texto.trim(), autorId: ctx.userId } });
+        revalidar(`/clientes/${id}`);
+        return { ok: true, notaId: n.id };
+      }
+      if (!a.nota_id) throw new ErroFerramenta("Informe nota_id.");
+      exigirConfirmacao(a.confirmar, "excluir a nota");
+      const n = await prisma.clientNote.delete({ where: { id: a.nota_id } });
+      revalidar(`/clientes/${n.clientId}`);
+      return { ok: true };
+    },
+  },
+  {
+    nome: "cliente_vincular_nobreakads",
+    titulo: "Vincular cliente ao NoBreakAds",
+    descricao: "Procura o cliente (recorrente) no NoBreakAds pelo nome e vincula; se não existir, cadastra lá.",
+    entrada: z.object({ cliente: z.string() }),
+    async executar(a) {
+      const { id } = await acharCliente(a.cliente);
+      const r = await sincronizarCadastro(id);
+      revalidar(`/clientes/${id}`);
+      return r ?? { ok: false, mensagem: "Sem ação: o NoBreakAds não está conectado ou o cliente não é recorrente." };
+    },
+  },
+  {
+    nome: "funil_etapa",
+    titulo: "Gerenciar etapas do funil",
+    descricao:
+      "Cria, renomeia, muda a cor, marca se conta como cliente ativo (faturamento), marca se pausa no NoBreakAds, move para esquerda/direita ou exclui uma etapa do funil. Excluir move os clientes dela para a primeira etapa restante.",
+    entrada: z.object({
+      acao: z.enum(["criar", "renomear", "cor", "conta_como_ativo", "pausa_nobreakads", "mover", "excluir"]),
+      etapa: z.string().optional().describe("Nome ou id (exceto em criar)"),
+      nome: z.string().optional().describe("Nome (criar/renomear)"),
+      cor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().describe("Hex #rrggbb"),
+      valor: z.boolean().optional().describe("Para conta_como_ativo / pausa_nobreakads"),
+      direcao: z.enum(["esquerda", "direita"]).optional(),
+      confirmar,
+    }),
+    async executar(a) {
+      const fim = () => revalidar("/comercial", "/clientes", "/painel", "/financeiro");
+      if (a.acao === "criar") {
+        if (!a.nome?.trim()) throw new ErroFerramenta("Informe o nome.");
+        const agg = await prisma.pipelineStage.aggregate({ _max: { ordem: true }, _count: true });
+        const e = await prisma.pipelineStage.create({
+          data: {
+            nome: a.nome.trim(),
+            ordem: (agg._max.ordem ?? 0) + 1,
+            cor: a.cor ?? STAGE_PRESET_COLORS[agg._count % STAGE_PRESET_COLORS.length],
+            contaComoAtivo: a.valor ?? false,
+          },
+        });
+        fim();
+        return { ok: true, id: e.id };
+      }
+      if (!a.etapa) throw new ErroFerramenta("Informe a etapa.");
+      const e = await acharEtapa(a.etapa);
+      if (a.acao === "renomear") {
+        if (!a.nome?.trim()) throw new ErroFerramenta("Informe o novo nome.");
+        await prisma.pipelineStage.update({ where: { id: e.id }, data: { nome: a.nome.trim() } });
+      } else if (a.acao === "cor") {
+        if (!a.cor) throw new ErroFerramenta("Informe a cor (#rrggbb).");
+        await prisma.pipelineStage.update({ where: { id: e.id }, data: { cor: a.cor } });
+      } else if (a.acao === "conta_como_ativo" || a.acao === "pausa_nobreakads") {
+        if (a.valor === undefined) throw new ErroFerramenta("Informe valor true/false.");
+        await prisma.pipelineStage.update({
+          where: { id: e.id },
+          data: a.acao === "conta_como_ativo" ? { contaComoAtivo: a.valor } : { pausaNobreakAds: a.valor },
+        });
+      } else if (a.acao === "mover") {
+        const todas = await prisma.pipelineStage.findMany({ orderBy: { ordem: "asc" }, select: { id: true, ordem: true } });
+        const i = todas.findIndex((x) => x.id === e.id);
+        const j = i + (a.direcao === "esquerda" ? -1 : 1);
+        if (j < 0 || j >= todas.length) return { ok: true, aviso: "A etapa já está na ponta." };
+        await prisma.$transaction([
+          prisma.pipelineStage.update({ where: { id: todas[i].id }, data: { ordem: todas[j].ordem } }),
+          prisma.pipelineStage.update({ where: { id: todas[j].id }, data: { ordem: todas[i].ordem } }),
+        ]);
+      } else if (a.acao === "excluir") {
+        exigirConfirmacao(a.confirmar, `excluir a etapa "${e.nome}" (os clientes dela vão para a primeira etapa restante)`);
+        const todas = await prisma.pipelineStage.findMany({ orderBy: { ordem: "asc" }, select: { id: true, nome: true } });
+        if (todas.length <= 1) throw new ErroFerramenta("Precisa sobrar ao menos uma etapa.");
+        const destino = todas.find((x) => x.id !== e.id)!;
+        await prisma.$transaction([
+          prisma.client.updateMany({ where: { stageId: e.id }, data: { stageId: destino.id } }),
+          prisma.pipelineStage.delete({ where: { id: e.id } }),
+        ]);
+        fim();
+        return { ok: true, clientesMovidosPara: destino.nome };
+      }
+      fim();
+      return { ok: true };
+    },
+  },
+
+  // ===================== AÇÕES: FINANCEIRO =====================
+  {
+    nome: "cobrancas_gerar_mes",
+    titulo: "Gerar cobranças do mês",
+    descricao:
+      "Gera a mensalidade do mês (PENDENTE, valor = mensalidade) para cada cliente recorrente ativo com mensalidade. Quem já tem cobrança no mês é pulado.",
+    entrada: z.object({ competencia: competenciaSchema.optional() }),
+    async executar(a) {
+      const competencia = a.competencia ?? currentCompetencia();
+      const clientes = await prisma.client.findMany({
+        where: { stage: { contaComoAtivo: true }, categoria: "RECORRENTE", valorMensal: { not: null } },
+        select: { id: true, valorMensal: true },
+      });
+      const r = await prisma.payment.createMany({
+        data: clientes.map((c) => ({ clientId: c.id, competencia, valor: c.valorMensal!, status: "PENDENTE" as PaymentStatus })),
+        skipDuplicates: true,
+      });
+      revalidar("/financeiro/cobrancas", "/painel", "/financeiro");
+      return { ok: true, competencia, geradas: r.count };
+    },
+  },
+  {
+    nome: "cobranca_mensal_atualizar",
+    titulo: "Mensalidade: pago, parcial ou excluir",
+    descricao:
+      "Marca a mensalidade de um cliente num mês como paga, desfaz, registra pagamento parcial (valor recebido; se cobrir o total vira paga) ou exclui a cobrança do mês.",
+    entrada: z.object({
+      acao: z.enum(["marcar_paga", "desfazer", "parcial", "excluir"]),
+      cobranca_id: z.string().optional().describe("Id da cobrança (de cobrancas_mensais_listar)"),
+      cliente: z.string().optional().describe("Alternativa ao id: nome/id do cliente + competencia"),
+      competencia: competenciaSchema.optional(),
+      valor_recebido: z.number().nonnegative().optional().describe("Para parcial: total já recebido, em reais"),
+      confirmar,
+    }),
+    async executar(a) {
+      let p;
+      if (a.cobranca_id) p = await prisma.payment.findUnique({ where: { id: a.cobranca_id }, include: { client: { select: { nomeRazaoSocial: true } } } });
+      else if (a.cliente) {
+        const c = await acharCliente(a.cliente);
+        const competencia = a.competencia ?? currentCompetencia();
+        p = await prisma.payment.findUnique({
+          where: { clientId_competencia: { clientId: c.id, competencia } },
+          include: { client: { select: { nomeRazaoSocial: true } } },
+        });
+        if (!p) throw new ErroFerramenta(`${c.nomeRazaoSocial} não tem mensalidade lançada em ${competencia}.`);
+      } else throw new ErroFerramenta("Informe cobranca_id ou cliente.");
+      if (!p) throw new ErroFerramenta("Cobrança não encontrada.");
+      const total = Number(p.valor);
+      if (a.acao === "excluir") {
+        exigirConfirmacao(a.confirmar, `excluir a mensalidade de ${p.client.nomeRazaoSocial} em ${p.competencia}`);
+        await prisma.payment.delete({ where: { id: p.id } });
+      } else if (a.acao === "parcial") {
+        if (a.valor_recebido == null) throw new ErroFerramenta("Informe valor_recebido.");
+        const v = Math.min(Math.max(a.valor_recebido, 0), total);
+        const quitado = v >= total;
+        await prisma.payment.update({
+          where: { id: p.id },
+          data: { valorPago: v > 0 ? v : null, status: quitado ? "PAGO" : "PENDENTE", pagoEm: quitado ? new Date() : null },
+        });
+      } else {
+        const pago = a.acao === "marcar_paga";
+        await prisma.payment.update({
+          where: { id: p.id },
+          data: { status: pago ? "PAGO" : "PENDENTE", valorPago: pago ? p.valor : null, pagoEm: pago ? new Date() : null },
+        });
+      }
+      revalidar("/financeiro/cobrancas", "/painel", "/financeiro");
+      return { ok: true, cliente: p.client.nomeRazaoSocial, competencia: p.competencia, acao: a.acao };
+    },
+  },
+  {
+    nome: "cobranca_avulsa_aba",
+    titulo: "Abas de cobranças avulsas",
+    descricao: "Cria, renomeia ou exclui uma aba de cobranças avulsas no Financeiro (excluir apaga as cobranças da aba).",
+    entrada: z.object({
+      acao: z.enum(["criar", "renomear", "excluir"]),
+      aba: z.string().optional().describe("Nome ou id (renomear/excluir)"),
+      nome: z.string().optional(),
+      confirmar,
+    }),
+    async executar(a, ctx) {
+      if (a.acao === "criar") {
+        if (!a.nome?.trim()) throw new ErroFerramenta("Informe o nome.");
+        const max = await prisma.chargeCategory.aggregate({ _max: { ordem: true } });
+        const c = await prisma.chargeCategory.create({ data: { nome: a.nome.trim(), ordem: (max._max.ordem ?? 0) + 1 } });
+        revalidar("/financeiro", "/painel");
+        return { ok: true, id: c.id, url: url(ctx, `/financeiro/avulsas/${c.id}`) };
+      }
+      if (!a.aba) throw new ErroFerramenta("Informe a aba.");
+      const c = await acharCategoriaAvulsa(a.aba);
+      if (a.acao === "renomear") {
+        if (!a.nome?.trim()) throw new ErroFerramenta("Informe o novo nome.");
+        await prisma.chargeCategory.update({ where: { id: c.id }, data: { nome: a.nome.trim() } });
+      } else {
+        exigirConfirmacao(a.confirmar, `excluir a aba "${c.nome}" e todas as cobranças dela`);
+        await prisma.chargeCategory.delete({ where: { id: c.id } });
+      }
+      revalidar("/financeiro", "/painel");
+      return { ok: true };
+    },
+  },
+  {
+    nome: "cobranca_avulsa_salvar",
+    titulo: "Criar ou alterar cobrança avulsa",
+    descricao:
+      "Cria uma cobrança avulsa numa aba (sem cobranca_id) ou altera uma existente (com cobranca_id; só os campos informados). Pontual = uma vez; recorrente = MENSAL/TRIMESTRAL/SEMESTRAL/ANUAL a partir do 1º vencimento.",
+    entrada: z.object({
+      cobranca_id: z.string().optional(),
+      aba: z.string().optional().describe("Nome ou id da aba (obrigatório ao criar)"),
+      cliente: z.string().optional().describe("Obrigatório ao criar"),
+      descricao: z.string().nullable().optional(),
+      valor: z.number().positive().optional().describe("Em reais (obrigatório ao criar)"),
+      custo: z.number().nonnegative().nullable().optional(),
+      tipo: z.enum(["PONTUAL", "RECORRENTE"]).optional(),
+      recorrencia: z.enum(["MENSAL", "TRIMESTRAL", "SEMESTRAL", "ANUAL"]).optional(),
+      primeiro_vencimento: dataSchema.optional().describe("AAAA-MM-DD (obrigatório ao criar)"),
+      ativa: z.boolean().optional(),
+    }),
+    async executar(a) {
+      const dados: Prisma.CustomChargeUncheckedUpdateInput = {};
+      if (a.aba) dados.categoryId = (await acharCategoriaAvulsa(a.aba)).id;
+      if (a.cliente) dados.clientId = (await acharCliente(a.cliente)).id;
+      if (a.descricao !== undefined) dados.descricao = a.descricao?.trim() || null;
+      if (a.valor !== undefined) dados.valor = a.valor;
+      if (a.custo !== undefined) dados.custo = a.custo;
+      if (a.tipo) dados.tipo = a.tipo;
+      if (a.primeiro_vencimento) dados.primeiroVencimento = new Date(a.primeiro_vencimento);
+      if (a.ativa !== undefined) dados.ativo = a.ativa;
+      if (a.tipo === "PONTUAL") dados.recorrencia = null;
+      else if (a.recorrencia) dados.recorrencia = a.recorrencia;
+      else if (a.tipo === "RECORRENTE") dados.recorrencia = "MENSAL";
+
+      if (a.cobranca_id) {
+        const c = await prisma.customCharge.update({ where: { id: a.cobranca_id }, data: dados });
+        revalidar("/financeiro", "/painel", `/financeiro/avulsas/${c.categoryId}`);
+        return { ok: true, id: c.id };
+      }
+      if (!dados.categoryId || !dados.clientId || a.valor === undefined || !a.primeiro_vencimento)
+        throw new ErroFerramenta("Para criar, informe aba, cliente, valor e primeiro_vencimento.");
+      const tipo = a.tipo ?? "RECORRENTE";
+      const c = await prisma.customCharge.create({
+        data: {
+          categoryId: dados.categoryId as string,
+          clientId: dados.clientId as string,
+          descricao: (dados.descricao as string | null | undefined) ?? null,
+          valor: a.valor,
+          custo: a.custo ?? null,
+          tipo,
+          recorrencia: tipo === "PONTUAL" ? null : a.recorrencia ?? "MENSAL",
+          primeiroVencimento: new Date(a.primeiro_vencimento),
+        },
+      });
+      revalidar("/financeiro", "/painel", `/financeiro/avulsas/${c.categoryId}`);
+      return { ok: true, id: c.id };
+    },
+  },
+  {
+    nome: "cobranca_avulsa_atualizar",
+    titulo: "Cobrança avulsa: pago, parcial ou excluir",
+    descricao:
+      "Na competência informada, marca a cobrança avulsa como paga, desfaz ou registra pagamento parcial; ou exclui a cobrança (todas as ocorrências).",
+    entrada: z.object({
+      cobranca_id: z.string(),
+      acao: z.enum(["marcar_paga", "desfazer", "parcial", "excluir"]),
+      competencia: competenciaSchema.optional(),
+      valor_recebido: z.number().nonnegative().optional(),
+      confirmar,
+    }),
+    async executar(a) {
+      const c = await prisma.customCharge.findUnique({
+        where: { id: a.cobranca_id },
+        include: { client: { select: { nomeRazaoSocial: true } } },
+      });
+      if (!c) throw new ErroFerramenta("Cobrança avulsa não encontrada.");
+      const fim = () => revalidar("/financeiro", "/painel", `/financeiro/avulsas/${c.categoryId}`);
+      if (a.acao === "excluir") {
+        exigirConfirmacao(a.confirmar, `excluir a cobrança avulsa de ${c.client.nomeRazaoSocial}`);
+        await prisma.customCharge.delete({ where: { id: c.id } });
+        fim();
+        return { ok: true };
+      }
+      const competencia = a.competencia ?? currentCompetencia();
+      let status: PaymentStatus;
+      let valorPago: number | null;
+      if (a.acao === "parcial") {
+        if (a.valor_recebido == null) throw new ErroFerramenta("Informe valor_recebido.");
+        const total = Number(c.valor);
+        const v = Math.min(Math.max(a.valor_recebido, 0), total);
+        status = v >= total ? "PAGO" : "PENDENTE";
+        valorPago = v > 0 ? v : null;
+      } else {
+        status = a.acao === "marcar_paga" ? "PAGO" : "PENDENTE";
+        valorPago = status === "PAGO" ? Number(c.valor) : null;
+      }
+      const pagoEm = status === "PAGO" ? new Date() : null;
+      await prisma.customChargePayment.upsert({
+        where: { chargeId_competencia: { chargeId: c.id, competencia } },
+        create: { chargeId: c.id, competencia, status, pagoEm, valorPago },
+        update: { status, pagoEm, valorPago },
+      });
+      fim();
+      return { ok: true, cliente: c.client.nomeRazaoSocial, competencia, status };
+    },
+  },
+  {
+    nome: "hospedagem_atualizar",
+    titulo: "Hospedagem: renovar, definir ou remover",
+    descricao:
+      "Marca a hospedagem do cliente como renovada (próxima renovação +1 ano), define data/valor da renovação, ou remove a hospedagem (limpa data e valor).",
+    entrada: z.object({
+      cliente: z.string(),
+      acao: z.enum(["marcar_renovada", "definir", "remover"]),
+      data_renovacao: dataSchema.optional(),
+      valor_anual: z.number().nonnegative().optional(),
+      confirmar,
+    }),
+    async executar(a) {
+      const cli = await acharCliente(a.cliente);
+      const c = await prisma.client.findUniqueOrThrow({ where: { id: cli.id }, select: { dataRenovacao: true } });
+      let data: Prisma.ClientUpdateInput;
+      if (a.acao === "marcar_renovada") {
+        const proxima = new Date(c.dataRenovacao ?? new Date());
+        proxima.setFullYear(proxima.getFullYear() + 1);
+        data = { dataRenovacao: proxima, possuiHospedagem: true };
+      } else if (a.acao === "definir") {
+        data = { possuiHospedagem: true };
+        if (a.data_renovacao) data.dataRenovacao = new Date(a.data_renovacao);
+        if (a.valor_anual !== undefined) data.valorRenovacao = a.valor_anual;
+      } else {
+        exigirConfirmacao(a.confirmar, `remover a hospedagem de ${cli.nomeRazaoSocial} (apaga data e valor da renovação)`);
+        data = { possuiHospedagem: false, dataRenovacao: null, valorRenovacao: null };
+      }
+      const r = await prisma.client.update({ where: { id: cli.id }, data, select: { dataRenovacao: true } });
+      revalidar("/financeiro/hospedagens", "/financeiro", "/painel", `/clientes/${cli.id}`);
+      return { ok: true, cliente: cli.nomeRazaoSocial, proximaRenovacao: dia(r.dataRenovacao) };
+    },
+  },
+
+  // ===================== AÇÕES: CADASTROS =====================
+  {
+    nome: "servico_gerenciar",
+    titulo: "Gerenciar serviços",
+    descricao: "Cria, altera, ativa/desativa ou exclui um serviço do catálogo (excluir só se nenhum cliente usar).",
+    entrada: z.object({
+      acao: z.enum(["criar", "alterar", "ativar", "desativar", "excluir"]),
+      servico: z.string().optional().describe("Nome ou id (exceto em criar)"),
+      nome: z.string().optional(),
+      descricao: z.string().nullable().optional(),
+      categoria_pai: z.string().nullable().optional().describe("Serviço-pai (nome ou id); null remove"),
+      confirmar,
+    }),
+    async executar(a) {
+      const fim = () => revalidar("/servicos", "/clientes");
+      const pai = a.categoria_pai ? (await acharServico(a.categoria_pai)).id : a.categoria_pai === null ? null : undefined;
+      if (a.acao === "criar") {
+        if (!a.nome?.trim()) throw new ErroFerramenta("Informe o nome.");
+        if (await prisma.service.findUnique({ where: { nome: a.nome.trim() } })) throw new ErroFerramenta("Já existe um serviço com esse nome.");
+        const s = await prisma.service.create({ data: { nome: a.nome.trim(), descricao: a.descricao ?? null, parentId: pai ?? null } });
+        fim();
+        return { ok: true, id: s.id };
+      }
+      if (!a.servico) throw new ErroFerramenta("Informe o serviço.");
+      const s = await acharServico(a.servico);
+      if (a.acao === "excluir") {
+        exigirConfirmacao(a.confirmar, `excluir o serviço "${s.nome}"`);
+        const emUso = await prisma.clientService.count({ where: { serviceId: s.id } });
+        if (emUso) throw new ErroFerramenta(`Serviço usado por ${emUso} cliente(s). Desative em vez de excluir.`);
+        await prisma.service.delete({ where: { id: s.id } });
+      } else if (a.acao === "ativar" || a.acao === "desativar") {
+        await prisma.service.update({ where: { id: s.id }, data: { ativo: a.acao === "ativar" } });
+      } else {
+        const data: Prisma.ServiceUncheckedUpdateInput = {};
+        if (a.nome?.trim()) {
+          const dup = await prisma.service.findUnique({ where: { nome: a.nome.trim() } });
+          if (dup && dup.id !== s.id) throw new ErroFerramenta("Já existe outro serviço com esse nome.");
+          data.nome = a.nome.trim();
+        }
+        if (a.descricao !== undefined) data.descricao = a.descricao;
+        if (pai !== undefined) data.parentId = pai === s.id ? null : pai;
+        await prisma.service.update({ where: { id: s.id }, data });
+      }
+      fim();
+      return { ok: true };
+    },
+  },
+  {
+    nome: "agencia_gerenciar",
+    titulo: "Gerenciar agências parceiras",
+    descricao: "Cria, altera ou exclui uma agência parceira (excluir desvincula os clientes dela).",
+    entrada: z.object({
+      acao: z.enum(["criar", "alterar", "excluir"]),
+      agencia: z.string().optional().describe("Nome ou id (alterar/excluir)"),
+      nome: z.string().optional(),
+      contato_nome: z.string().nullable().optional(),
+      contato_email: z.string().nullable().optional(),
+      contato_telefone: z.string().nullable().optional(),
+      observacoes: z.string().nullable().optional(),
+      confirmar,
+    }),
+    async executar(a, ctx) {
+      const campos: Prisma.PartnerAgencyUpdateInput = {};
+      if (a.nome?.trim()) campos.nome = a.nome.trim();
+      if (a.contato_nome !== undefined) campos.contatoNome = a.contato_nome;
+      if (a.contato_email !== undefined) campos.contatoEmail = a.contato_email;
+      if (a.contato_telefone !== undefined) campos.contatoTelefone = a.contato_telefone;
+      if (a.observacoes !== undefined) campos.observacoes = a.observacoes;
+      if (a.acao === "criar") {
+        if (!a.nome?.trim()) throw new ErroFerramenta("Informe o nome.");
+        const ag = await prisma.partnerAgency.create({ data: { ...(campos as Prisma.PartnerAgencyCreateInput), nome: a.nome.trim() } });
+        revalidar("/agencias");
+        return { ok: true, id: ag.id, url: url(ctx, `/agencias/${ag.id}`) };
+      }
+      if (!a.agencia) throw new ErroFerramenta("Informe a agência.");
+      const ag = await acharAgencia(a.agencia);
+      if (a.acao === "excluir") {
+        exigirConfirmacao(a.confirmar, `excluir a agência "${ag.nome}"`);
+        await prisma.partnerAgency.delete({ where: { id: ag.id } });
+      } else await prisma.partnerAgency.update({ where: { id: ag.id }, data: campos });
+      revalidar("/agencias", `/agencias/${ag.id}`);
+      return { ok: true };
+    },
+  },
+
+  // ===================== AÇÕES: GESTOR IA =====================
+  {
+    nome: "gestor_sugestao_resolver",
+    titulo: "Resolver sugestão do Gestor IA",
+    descricao:
+      "Marca uma sugestão como FEITA, DESCARTADA ou volta para PENDENTE. Opcionalmente salva uma nota (o gestor aprende com ela nas próximas análises).",
+    entrada: z.object({
+      sugestao_id: z.string(),
+      status: z.enum(["FEITA", "DESCARTADA", "PENDENTE"]),
+      nota: z.string().max(2000).optional(),
+      nota_vale_para_todos: z.boolean().optional().describe("A nota vale para todos os clientes (padrão: só este)"),
+    }),
+    async executar(a, ctx) {
+      const s = await prisma.gestorSugestao.update({
+        where: { id: a.sugestao_id },
+        data: {
+          status: a.status,
+          resolvidoEm: a.status === "PENDENTE" ? null : new Date(),
+          resolvidoPorId: a.status === "PENDENTE" ? null : ctx.userId,
+        },
+        select: { clientId: true },
+      });
+      if (a.nota?.trim())
+        await prisma.gestorNota.create({
+          data: { sugestaoId: a.sugestao_id, autorId: ctx.userId, texto: a.nota.trim(), geral: a.nota_vale_para_todos ?? false },
+        });
+      revalidar("/gestor-ia", "/painel", ...(s.clientId ? [`/clientes/${s.clientId}`] : []));
+      return { ok: true };
+    },
+  },
+  {
+    nome: "gestor_nota",
+    titulo: "Notas do Gestor IA",
+    descricao:
+      "Adiciona uma nota numa sugestão do Gestor IA (motivo, correção, aprimoramento — o gestor lê antes das próximas análises) ou exclui uma nota.",
+    entrada: z.object({
+      acao: z.enum(["adicionar", "excluir"]),
+      sugestao_id: z.string().optional(),
+      texto: z.string().max(2000).optional(),
+      vale_para_todos: z.boolean().optional(),
+      nota_id: z.string().optional(),
+    }),
+    async executar(a, ctx) {
+      if (a.acao === "adicionar") {
+        if (!a.sugestao_id || !a.texto?.trim()) throw new ErroFerramenta("Informe sugestao_id e texto.");
+        const n = await prisma.gestorNota.create({
+          data: { sugestaoId: a.sugestao_id, autorId: ctx.userId, texto: a.texto.trim(), geral: a.vale_para_todos ?? false },
+        });
+        revalidar("/gestor-ia");
+        return { ok: true, notaId: n.id };
+      }
+      if (!a.nota_id) throw new ErroFerramenta("Informe nota_id.");
+      await prisma.gestorNota.delete({ where: { id: a.nota_id } });
+      revalidar("/gestor-ia");
+      return { ok: true };
+    },
+  },
+  {
+    nome: "gestor_acao_preparar",
+    titulo: "Prévia da ação do Gestor IA",
+    descricao:
+      "Passo 1 de 2 do 'Aplicar': lê o estado atual no Meta/Google e devolve a prévia (antes → depois). NÃO altera nada. Mostre a prévia ao usuário e PARE até ele confirmar. Vale 5 minutos.",
+    entrada: z.object({ sugestao_id: z.string() }),
+    somenteLeitura: true,
+    async executar(a, ctx) {
+      const r = await prepararAcaoSugestao(a.sugestao_id, ctx.userId);
+      if (!r.ok) throw new ErroFerramenta(r.erro);
+      return { previa: r.previa, expiraEm: r.expiraEm, proximoPasso: "Com o OK explícito do usuário, chame gestor_acao_confirmar." };
+    },
+  },
+  {
+    nome: "gestor_acao_confirmar",
+    titulo: "Aplicar a ação do Gestor IA",
+    descricao:
+      "Passo 2 de 2: EXECUTA no Meta/Google a ação preparada em gestor_acao_preparar (pausar/ativar, orçamento ou negativar). Só chame depois que o usuário viu a prévia e confirmou.",
+    entrada: z.object({ sugestao_id: z.string(), confirmar }),
+    destrutiva: true,
+    async executar(a, ctx) {
+      exigirConfirmacao(a.confirmar, "aplicar a alteração no Meta/Google mostrada na prévia");
+      const r = await confirmarAcaoSugestao(a.sugestao_id, ctx.userId);
+      revalidar("/gestor-ia", "/painel");
+      if (!r.ok) throw new ErroFerramenta(r.mensagem);
+      return { ok: true, resultado: r.mensagem };
+    },
+  },
+];
+
+// ---------------------------------------------------------------------------
+// Formato MCP
+// ---------------------------------------------------------------------------
+export function listaMcp() {
+  return FERRAMENTAS.map((f) => {
+    const schema = zodToJsonSchema(f.entrada, { target: "jsonSchema7", $refStrategy: "none" }) as Record<string, unknown>;
+    delete schema.$schema;
+    return {
+      name: f.nome,
+      title: f.titulo,
+      description: f.descricao,
+      inputSchema: schema,
+      annotations: {
+        title: f.titulo,
+        readOnlyHint: Boolean(f.somenteLeitura),
+        destructiveHint: Boolean(f.destrutiva),
+        openWorldHint: false,
+      },
+    };
+  });
+}
+
+export async function chamarFerramenta(nome: string, args: unknown, ctx: Contexto) {
+  const f = FERRAMENTAS.find((x) => x.nome === nome);
+  if (!f) throw new ErroFerramenta(`Ferramenta desconhecida: ${nome}`);
+  const parsed = f.entrada.safeParse(args ?? {});
+  if (!parsed.success)
+    throw new ErroFerramenta(
+      `Parâmetros inválidos: ${parsed.error.errors.map((e) => `${e.path.join(".") || "entrada"}: ${e.message}`).join("; ")}`
+    );
+  return f.executar(parsed.data, ctx);
+}

@@ -2,6 +2,7 @@
 
 import { AuthError } from "next-auth";
 import { signIn, signOut } from "@/auth";
+import { destinoSeguro } from "@/lib/destino";
 
 export async function authenticate(
   _prev: string | undefined,
@@ -11,7 +12,8 @@ export async function authenticate(
     await signIn("credentials", {
       email: String(formData.get("email") ?? ""),
       senha: String(formData.get("senha") ?? ""),
-      redirectTo: "/clientes",
+      // Volta para onde estava (ex.: autorizar o conector no Claude).
+      redirectTo: destinoSeguro(formData.get("callbackUrl")) ?? "/clientes",
     });
   } catch (error) {
     if (error instanceof AuthError) {

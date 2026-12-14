@@ -2,14 +2,16 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { auth } from "@/auth";
 import { LoginForm } from "./login-form";
+import { destinoSeguro } from "@/lib/destino";
 
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: { senha?: string };
+  searchParams: { senha?: string; callbackUrl?: string };
 }) {
+  const destino = destinoSeguro(searchParams.callbackUrl);
   const session = await auth();
-  if (session?.user) redirect("/painel");
+  if (session?.user) redirect(destino ?? "/painel");
 
   return (
     <main className="flex min-h-screen items-center justify-center px-4">
@@ -33,7 +35,7 @@ export default async function LoginPage({
           </p>
         )}
         <div className="card p-6">
-          <LoginForm />
+          <LoginForm callbackUrl={destino} />
           <p className="mt-4 text-center text-sm">
             <Link href="/recuperar-senha" className="text-accent-primary hover:underline">
               Esqueci minha senha
