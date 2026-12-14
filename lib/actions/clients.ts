@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { auth } from "@/auth";
 import { clientSchema } from "@/lib/validation";
 import { CATEGORIA_ORDER } from "@/lib/labels";
+import { parseValorBR } from "@/lib/finance";
 import { sincronizarCadastro, sincronizarEtapa } from "@/lib/nobreakads-sync";
 import type { Categoria, Prisma, TipoContato } from "@prisma/client";
 
@@ -367,5 +368,26 @@ export async function deleteNote(noteId: string, clientId: string) {
   if (!session?.user) return;
 
   await prisma.clientNote.delete({ where: { id: noteId } });
+  revalidatePath(`/clientes/${clientId}`);
+}
+
+// Metas de tráfego do cliente (CPA alvo etc.), usadas pelo Gestor IA,
+// pelas auditorias e pelo monitor.
+export async function salvarMetasTrafego(clientId: string, formData: FormData) {
+  const session = await auth();
+  if (!session?.user) return;
+  const tipo = String(formData.get("tipoConta") ?? "");
+  const valor = (k: string) => parseValorBR(formData.get(k));
+  const margem = valor("margemPct");
+  await prisma.client.update({
+    where: { id: clientId },
+    data: {
+      tipoConta: ["ECOMMERCE", "LEADS", "WHATSAPP", "OUTRO"].includes(tipo) ? tipo : null,
+      cpaAlvo: valor("cpaAlvo"),
+      roasAlvo: valor("roasAlvo"),
+      ticketMedio: valor("ticketMedio"),
+      margemPct: margem == null ? null : Math.min(Math.max(margem, 0), 100),
+    },
+  });
   revalidatePath(`/clientes/${clientId}`);
 }

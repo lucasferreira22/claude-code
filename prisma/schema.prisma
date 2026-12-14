@@ -30,6 +30,8 @@ model User {
   notasGestor         GestorNota[]
   oauthCodigos        OAuthCodigo[]
   oauthTokens         OAuthToken[]
+  playbookVersoes     PlaybookVersao[]
+  playbookPropostas   PlaybookProposta[]
 
   @@map("users")
 }
@@ -138,6 +140,14 @@ model Client {
   // Vínculo com o cliente no NoBreakAds (id de lá). Preenchido ao cadastrar
   // (recorrentes) ou ao localizar pelo nome na primeira sincronização.
   nobreakAdsClientId String?
+
+  // Metas de tráfego (usadas pelo Gestor IA, auditorias e monitor).
+  // tipoConta: ECOMMERCE, LEADS, WHATSAPP ou OUTRO.
+  tipoConta   String?
+  cpaAlvo     Decimal? @db.Decimal(12, 2)
+  roasAlvo    Decimal? @db.Decimal(8, 2)
+  ticketMedio Decimal? @db.Decimal(12, 2)
+  margemPct   Decimal? @db.Decimal(5, 2)
 
   observacoes String?
 
@@ -512,4 +522,77 @@ model OAuthToken {
 
   @@index([userId])
   @@map("oauth_tokens")
+}
+
+// Playbook da agência: skills, regras, rotinas e catálogos que o Gestor IA e o
+// Claude seguem. Vivo: cada mudança vira uma versão nova (com motivo e fontes)
+// e o Claude propõe atualizações que o dono aprova.
+model PlaybookItem {
+  id           String    @id @default(cuid())
+  slug         String    @unique
+  // SKILL, REGRA, HABILIDADE, ROTINA, FLUXO, AGENTE, REFERENCIA
+  tipo         String
+  categoria    String
+  titulo       String
+  descricao    String
+  origem       String
+  ativo        Boolean   @default(true)
+  versaoAtual  Int       @default(1)
+  verificadoEm DateTime  @default(now())
+  revisarEm    DateTime?
+  criadoEm     DateTime  @default(now())
+  atualizadoEm DateTime  @updatedAt
+
+  versoes   PlaybookVersao[]
+  propostas PlaybookProposta[]
+
+  @@map("playbook_itens")
+}
+
+model PlaybookVersao {
+  id       String       @id @default(cuid())
+  item     PlaybookItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  itemId   String
+  numero   Int
+  // Texto principal (SKILL.md, regra, rotina) e demais arquivos { caminho: texto }.
+  conteudo String
+  arquivos Json         @default("{}")
+  hash     String
+  motivo   String?
+  fontes   String[]
+  autor    String
+  autorUser   User?     @relation(fields: [autorUserId], references: [id], onDelete: SetNull)
+  autorUserId String?
+  criadoEm DateTime     @default(now())
+
+  @@unique([itemId, numero])
+  @@map("playbook_versoes")
+}
+
+model PlaybookProposta {
+  id          String        @id @default(cuid())
+  item        PlaybookItem? @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  itemId      String?
+  // ALTERAR, CRIAR, ARQUIVAR ou REVALIDAR
+  tipo        String
+  resumo      String
+  motivo      String
+  fontes      String[]
+  conteudo    String?
+  // Arquivos alterados { caminho: texto | null (remover) }
+  arquivos    Json?
+  // Para CRIAR: { slug, tipo, categoria, titulo, descricao }
+  dadosItem   Json?
+  // Versão do item quando a proposta foi feita (para avisar se ficou velha)
+  baseVersao  Int?
+  propostoPor String
+  status      String        @default("PENDENTE")
+  comentario  String?
+  resolvidoEm DateTime?
+  resolvidoPor   User?      @relation(fields: [resolvidoPorId], references: [id], onDelete: SetNull)
+  resolvidoPorId String?
+  criadoEm    DateTime      @default(now())
+
+  @@index([status])
+  @@map("playbook_propostas")
 }
