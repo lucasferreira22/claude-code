@@ -28,6 +28,8 @@ model User {
   mudancasStatus      ClientStatusHistory[]
   codigosSenha        PasswordResetCode[]
   notasGestor         GestorNota[]
+  oauthCodigos        OAuthCodigo[]
+  oauthTokens         OAuthToken[]
 
   @@map("users")
 }
@@ -452,4 +454,62 @@ model PasswordResetCode {
 
   @@index([userId, criadoEm])
   @@map("password_reset_codes")
+}
+
+// ---------------------------------------------------------------------------
+// Conector do CRM no Claude (servidor MCP em /api/mcp, protegido por OAuth).
+// Os segredos (códigos e tokens) ficam só como hash SHA-256.
+// ---------------------------------------------------------------------------
+
+// App que se registrou sozinho (registro dinâmico, RFC 7591) — ex.: Claude.
+model OAuthApp {
+  id           String        @id @default(cuid())
+  clientId     String        @unique
+  nome         String
+  redirectUris String[]
+  criadoEm     DateTime      @default(now())
+  codigos      OAuthCodigo[]
+  tokens       OAuthToken[]
+
+  @@map("oauth_apps")
+}
+
+// Código de autorização (vale 10 min, uso único, com PKCE).
+model OAuthCodigo {
+  id          String    @id @default(cuid())
+  codigoHash  String    @unique
+  app         OAuthApp  @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId       String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId      String
+  redirectUri String
+  challenge   String
+  escopo      String
+  resource    String?
+  expiraEm    DateTime
+  usadoEm     DateTime?
+  criadoEm    DateTime  @default(now())
+
+  @@map("oauth_codigos")
+}
+
+// Conexão autorizada: token de acesso (1 h) + token de renovação (gira a
+// cada uso). Revogar a conexão desliga o acesso na hora.
+model OAuthToken {
+  id              String    @id @default(cuid())
+  app             OAuthApp  @relation(fields: [appId], references: [id], onDelete: Cascade)
+  appId           String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId          String
+  accessHash      String    @unique
+  refreshHash     String?   @unique
+  escopo          String
+  accessExpiraEm  DateTime
+  refreshExpiraEm DateTime?
+  ultimoUsoEm     DateTime?
+  revogadoEm      DateTime?
+  criadoEm        DateTime  @default(now())
+
+  @@index([userId])
+  @@map("oauth_tokens")
 }

@@ -12,11 +12,12 @@ function SubmitButton() {
   );
 }
 
-export function LoginForm() {
+export function LoginForm({ callbackUrl }: { callbackUrl?: string | null }) {
   const [errorMessage, formAction] = useFormState(authenticate, undefined);
 
   return (
     <form action={formAction} className="space-y-4">
+      {callbackUrl && <input type="hidden" name="callbackUrl" value={callbackUrl} />}
       <div>
         <label className="label" htmlFor="email">
           E-mail
