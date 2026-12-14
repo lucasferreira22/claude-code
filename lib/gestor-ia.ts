@@ -200,8 +200,9 @@ export async function registrarAnalise(dados: AnaliseEntrada) {
   });
 
   const analise = await prisma.$transaction(async (tx) => {
+    // Só as da análise diária: as de auditoria valem até a próxima auditoria.
     await tx.gestorSugestao.updateMany({
-      where: { status: "PENDENTE" },
+      where: { status: "PENDENTE", auditoriaId: null },
       data: { status: "SUBSTITUIDA" },
     });
     const a = await tx.gestorAnalise.create({
@@ -244,6 +245,7 @@ export const selectSugestao = {
   acao: true,
   execucao: true,
   aplicadaEm: true,
+  auditoriaId: true,
   notas: {
     orderBy: { criadoEm: "asc" },
     select: { id: true, texto: true, geral: true, criadoEm: true, autor: { select: { nome: true } } },

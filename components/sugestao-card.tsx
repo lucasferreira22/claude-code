@@ -20,6 +20,7 @@ export type SugestaoView = {
   acao?: unknown;
   execucao?: unknown;
   aplicadaEm?: Date | null;
+  auditoriaId?: string | null;
   client?: { nobreakAdsClientId: string | null } | null;
   notas?: {
     id: string;
@@ -105,6 +106,11 @@ export function SugestaoCard({
           <p className="font-medium text-text-primary">{s.titulo}</p>
           {s.detalhe && (
             <p className="whitespace-pre-wrap text-sm text-text-secondary">{s.detalhe}</p>
+          )}
+          {s.auditoriaId && (
+            <Link href={`/gestor-ia/auditorias/${s.auditoriaId}`} className="text-xs text-accent-primary underline">
+              Ver a auditoria
+            </Link>
           )}
           {!pendente && (
             <p className="text-xs text-text-muted">
