@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { deleteClient, deleteNote } from "@/lib/actions/clients";
+import { deleteClient, deleteNote, salvarMetasTrafego } from "@/lib/actions/clients";
 import { waLink } from "@/lib/whatsapp";
 import { getDemandasDoCliente } from "@/lib/todoist";
 import { MetaMetrics } from "@/components/meta-metrics";
@@ -299,6 +299,51 @@ export default async function ClienteDetailPage({
               </ul>
             </section>
           )}
+
+          {/* Metas de tráfego (Gestor IA, auditorias e monitor usam) */}
+          <section className="card p-6">
+            <h2 className="mb-1 text-sm font-semibold uppercase tracking-wide text-text-secondary">
+              Metas de tráfego
+            </h2>
+            <p className="mb-4 text-xs text-text-muted">
+              O Gestor IA, as auditorias e o monitor comparam os resultados com estas metas. Sem CPA alvo, parte da análise fica “a confirmar”.
+            </p>
+            <form action={salvarMetasTrafego.bind(null, client.id)} className="grid gap-3 sm:grid-cols-5">
+              <label className="text-xs text-text-secondary">
+                Tipo de conta
+                <select name="tipoConta" defaultValue={client.tipoConta ?? ""} className="input mt-1 w-full">
+                  <option value="">—</option>
+                  <option value="ECOMMERCE">E-commerce</option>
+                  <option value="LEADS">Leads</option>
+                  <option value="WHATSAPP">WhatsApp</option>
+                  <option value="OUTRO">Outro</option>
+                </select>
+              </label>
+              {(
+                [
+                  ["cpaAlvo", "CPA alvo (R$)", client.cpaAlvo],
+                  ["roasAlvo", "ROAS alvo", client.roasAlvo],
+                  ["ticketMedio", "Ticket médio (R$)", client.ticketMedio],
+                  ["margemPct", "Margem (%)", client.margemPct],
+                ] as const
+              ).map(([nome, rotulo, v]) => (
+                <label key={nome} className="text-xs text-text-secondary">
+                  {rotulo}
+                  <input
+                    name={nome}
+                    inputMode="decimal"
+                    defaultValue={v == null ? "" : Number(v).toLocaleString("pt-BR")}
+                    className="input mt-1 w-full"
+                  />
+                </label>
+              ))}
+              <div className="sm:col-span-5">
+                <button type="submit" className="btn-secondary">
+                  Salvar metas
+                </button>
+              </div>
+            </form>
+          </section>
 
           {/* Vínculo com o NoBreakAds (só recorrentes) */}
           {nbConectado && client.categoria === "RECORRENTE" && (

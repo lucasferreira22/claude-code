@@ -26,6 +26,16 @@ import { sincronizarCadastro, sincronizarEtapa } from "@/lib/nobreakads-sync";
 import { descreverAcao, acaoSchema } from "@/lib/gestor-ia";
 import { confirmarAcaoSugestao, prepararAcaoSugestao } from "@/lib/gestor-aplicar";
 import { getTarefasOperacional, todoistConfigurado } from "@/lib/todoist";
+import {
+  ErroPlaybook,
+  listarItens,
+  listarPropostas,
+  lerItem,
+  proporMudanca,
+  resolverProposta,
+  TIPOS_ITEM,
+  TIPOS_PROPOSTA,
+} from "@/lib/playbook";
 
 export type Contexto = { userId: string; userNome: string; origem: string };
 
@@ -182,6 +192,11 @@ const camposCliente = {
   telefone: z.string().nullable().optional(),
   email: z.string().nullable().optional(),
   servicos: z.array(z.string()).optional().describe("Lista completa de serviços (nomes ou ids); substitui os atuais"),
+  tipo_conta: z.enum(["ECOMMERCE", "LEADS", "WHATSAPP", "OUTRO"]).nullable().optional().describe("Tipo de conta de anúncio"),
+  cpa_alvo: z.number().nonnegative().nullable().optional().describe("CPA alvo em reais"),
+  roas_alvo: z.number().nonnegative().nullable().optional(),
+  ticket_medio: z.number().nonnegative().nullable().optional().describe("Ticket médio em reais"),
+  margem_pct: z.number().min(0).max(100).nullable().optional().describe("Margem de contribuição em %"),
 };
 
 type CamposCliente = { [K in keyof typeof camposCliente]?: z.infer<(typeof camposCliente)[K]> };
@@ -211,6 +226,11 @@ async function dadosCliente(a: CamposCliente) {
   if (a.possui_hospedagem !== undefined) d.possuiHospedagem = a.possui_hospedagem;
   if (a.data_renovacao !== undefined) d.dataRenovacao = a.data_renovacao ? new Date(a.data_renovacao) : null;
   if (a.valor_renovacao !== undefined) d.valorRenovacao = a.valor_renovacao;
+  if (a.tipo_conta !== undefined) d.tipoConta = a.tipo_conta;
+  if (a.cpa_alvo !== undefined) d.cpaAlvo = a.cpa_alvo;
+  if (a.roas_alvo !== undefined) d.roasAlvo = a.roas_alvo;
+  if (a.ticket_medio !== undefined) d.ticketMedio = a.ticket_medio;
+  if (a.margem_pct !== undefined) d.margemPct = a.margem_pct;
   return d;
 }
 
@@ -414,6 +434,13 @@ export const FERRAMENTAS: Ferramenta[] = [
           possui: c.possuiHospedagem,
           proximaRenovacao: dia(c.dataRenovacao),
           valorAnual: reais(c.valorRenovacao),
+        },
+        metasTrafego: {
+          tipoConta: c.tipoConta,
+          cpaAlvo: reais(c.cpaAlvo),
+          roasAlvo: c.roasAlvo == null ? null : Number(c.roasAlvo),
+          ticketMedio: reais(c.ticketMedio),
+          margemPct: c.margemPct == null ? null : Number(c.margemPct),
         },
         metaAdAccountId: c.metaAdAccountId,
         nobreakAdsVinculado: Boolean(c.nobreakAdsClientId),
@@ -1381,6 +1408,147 @@ export const FERRAMENTAS: Ferramenta[] = [
       return { ok: true, resultado: r.mensagem };
     },
   },
+  // ===================== PLAYBOOK (vivo, com versões) =====================
+  {
+    nome: "playbook_listar",
+    titulo: "Playbook: listar",
+    descricao:
+      "Lista o playbook da Focus: skills (auditoria, monitor, documentos, planejamento, criativos), regras, habilidades e rotinas. Antes de executar uma tarefa de tráfego ou gerar um documento, ache aqui a skill certa e leia com playbook_ler. Itens 'vencido' precisam ser conferidos.",
+    entrada: z.object({
+      tipo: z.enum(TIPOS_ITEM).optional(),
+      categoria: z.string().optional(),
+      busca: z.string().optional(),
+    }),
+    somenteLeitura: true,
+    async executar(a, ctx) {
+      const [itens, pend] = await Promise.all([
+        listarItens({ tipo: a.tipo, categoria: a.categoria, busca: a.busca }),
+        listarPropostas("PENDENTE", 100),
+      ]);
+      return {
+        quantidade: itens.length,
+        itens: itens.map((i) => ({
+          slug: i.slug,
+          titulo: i.titulo,
+          tipo: i.tipo,
+          categoria: i.categoria,
+          origem: i.origem,
+          descricao: i.descricao.slice(0, 400),
+          versao: i.versao,
+          verificadoEm: dia(i.verificadoEm),
+          vencido: i.vencido,
+        })),
+        propostasPendentes: pend.length,
+        tela: url(ctx, "/gestor-ia/playbook"),
+      };
+    },
+  },
+  {
+    nome: "playbook_ler",
+    titulo: "Playbook: ler item",
+    descricao:
+      "Lê a versão atual (ou uma versão antiga) de um item do playbook. Sem 'arquivo', traz o texto principal e a lista de arquivos de apoio (referências, catálogos, scripts); com 'arquivo', traz aquele arquivo. Siga sempre a versão atual: o playbook muda com o tempo.",
+    entrada: z.object({
+      slug: z.string(),
+      versao: z.number().int().positive().optional(),
+      arquivo: z.string().optional().describe("Caminho do arquivo de apoio, como listado"),
+    }),
+    somenteLeitura: true,
+    async executar(a, ctx) {
+      const { item, versao } = await lerItem(a.slug, a.versao);
+      if (a.arquivo) {
+        if (!(a.arquivo in versao.arquivos)) throw new ErroFerramenta(`Arquivo "${a.arquivo}" não existe nesta versão.`);
+        return { slug: a.slug, versao: versao.numero, arquivo: a.arquivo, conteudo: versao.arquivos[a.arquivo] };
+      }
+      return {
+        slug: item.slug,
+        titulo: item.titulo,
+        tipo: item.tipo,
+        versao: versao.numero,
+        versaoAtual: item.versaoAtual,
+        verificadoEm: dia(item.verificadoEm),
+        revisarEm: dia(item.revisarEm),
+        vencido: item.vencido,
+        ultimaMudanca: { motivo: versao.motivo, autor: versao.autor, em: dia(versao.criadoEm), fontes: versao.fontes },
+        conteudo: versao.conteudo,
+        arquivos: Object.entries(versao.arquivos)
+          .map(([k, v]) => ({ caminho: k, tamanho: v.length }))
+          .sort((x, y) => x.caminho.localeCompare(y.caminho)),
+        tela: url(ctx, `/gestor-ia/playbook/${item.slug}`),
+      };
+    },
+  },
+  {
+    nome: "playbook_propor",
+    titulo: "Playbook: propor mudança",
+    descricao:
+      "Propõe uma atualização do playbook para o dono aprovar: ALTERAR (novo texto e/ou arquivos), CRIAR (item novo), ARQUIVAR (não vale mais) ou REVALIDAR (conferido e continua válido). Use quando aprender algo com resultados, notas do usuário ou mudanças das plataformas. Sempre explique o motivo e cite fontes (links oficiais com data, ou o caso do cliente). Não altera nada até ser aprovada.",
+    entrada: z.object({
+      tipo: z.enum(TIPOS_PROPOSTA),
+      slug: z.string().optional().describe("Item existente (exceto CRIAR)"),
+      resumo: z.string().min(3).max(200).describe("O que muda, em uma linha"),
+      motivo: z.string().min(3).max(4000).describe("Por que mudar, com a evidência"),
+      fontes: z.array(z.string().max(500)).max(20).optional().describe("Links/datas ou casos que sustentam a mudança"),
+      conteudo: z.string().optional().describe("Texto principal COMPLETO novo (ALTERAR/CRIAR)"),
+      arquivos: z.record(z.string().nullable()).optional().describe("Arquivos alterados { caminho: novo texto | null para remover }"),
+      novo_item: z
+        .object({ slug: z.string(), tipo: z.enum(TIPOS_ITEM), categoria: z.string(), titulo: z.string(), descricao: z.string() })
+        .optional()
+        .describe("Para CRIAR"),
+    }),
+    async executar(a, ctx) {
+      const id = await proporMudanca({
+        tipo: a.tipo,
+        slug: a.slug,
+        resumo: a.resumo,
+        motivo: a.motivo,
+        fontes: a.fontes,
+        conteudo: a.conteudo,
+        arquivos: a.arquivos,
+        dadosItem: a.novo_item,
+        propostoPor: `Claude (conversa de ${ctx.userNome})`,
+      });
+      revalidar("/gestor-ia/playbook");
+      return { ok: true, propostaId: id, aviso: "Proposta criada. Ela só vale depois de aprovada.", tela: url(ctx, "/gestor-ia/playbook/propostas") };
+    },
+  },
+  {
+    nome: "playbook_propostas",
+    titulo: "Playbook: propostas",
+    descricao:
+      "Lista as propostas de mudança pendentes do playbook, ou aprova/recusa uma. Aprovar exige confirmar=true e só depois do OK explícito do usuário.",
+    entrada: z.object({
+      acao: z.enum(["listar", "aprovar", "recusar"]),
+      proposta_id: z.string().optional(),
+      comentario: z.string().max(2000).optional(),
+      confirmar,
+    }),
+    async executar(a, ctx) {
+      if (a.acao === "listar") {
+        const ps = await listarPropostas("PENDENTE", 50);
+        return {
+          quantidade: ps.length,
+          propostas: ps.map((p) => ({
+            id: p.id,
+            tipo: p.tipo,
+            item: p.item?.slug ?? (p.dadosItem as { slug?: string } | null)?.slug ?? null,
+            resumo: p.resumo,
+            motivo: p.motivo,
+            fontes: p.fontes,
+            propostoPor: p.propostoPor,
+            em: dia(p.criadoEm),
+            desatualizada: Boolean(p.item && p.baseVersao != null && p.baseVersao !== p.item.versaoAtual),
+          })),
+          tela: url(ctx, "/gestor-ia/playbook/propostas"),
+        };
+      }
+      if (!a.proposta_id) throw new ErroFerramenta("Informe proposta_id.");
+      if (a.acao === "aprovar") exigirConfirmacao(a.confirmar, "aprovar a mudança no playbook");
+      const r = await resolverProposta(a.proposta_id, a.acao === "aprovar", { id: ctx.userId, nome: ctx.userNome }, a.comentario);
+      revalidar("/gestor-ia/playbook");
+      return { ok: true, resultado: r };
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1413,5 +1581,10 @@ export async function chamarFerramenta(nome: string, args: unknown, ctx: Context
     throw new ErroFerramenta(
       `Parâmetros inválidos: ${parsed.error.errors.map((e) => `${e.path.join(".") || "entrada"}: ${e.message}`).join("; ")}`
     );
-  return f.executar(parsed.data, ctx);
+  try {
+    return await f.executar(parsed.data, ctx);
+  } catch (e) {
+    if (e instanceof ErroPlaybook) throw new ErroFerramenta(e.message);
+    throw e;
+  }
 }

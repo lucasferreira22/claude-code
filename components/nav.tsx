@@ -95,6 +95,11 @@ function montarMenu(categorias: { id: string; nome: string }[]): Secao[] {
               label: "Notas",
               ativo: (p, aba) => p === "/gestor-ia" && aba === "notas",
             },
+            {
+              href: "/gestor-ia/playbook",
+              label: "Playbook",
+              ativo: (p) => p.startsWith("/gestor-ia/playbook"),
+            },
           ],
         },
         {

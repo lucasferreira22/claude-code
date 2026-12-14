@@ -15,6 +15,9 @@ const INSTRUCOES = `CRM da Focus Digital (agência de tráfego pago): clientes, 
 - Valores em reais (número), datas AAAA-MM-DD, meses AAAA-MM.
 - Ferramentas com "confirmar" são irreversíveis: descreva o que será feito, peça o OK do usuário e só então chame com confirmar=true.
 - Ações do Gestor IA em campanhas: gestor_acao_preparar mostra a prévia; PARE e espere o usuário confirmar antes de gestor_acao_confirmar.
+- Playbook vivo: antes de tarefas de tráfego (auditoria, monitor, plano de mídia, testes, criativos) ou de gerar documentos (briefing, proposta, contrato, apresentação), ache a skill com playbook_listar e siga a versão atual com playbook_ler (e os arquivos de apoio). Não use memória antiga no lugar dela.
+- Quando um resultado, uma nota do usuário ou uma mudança das plataformas mostrar que algo do playbook está errado ou velho, proponha a correção com playbook_propor, citando fontes. Nunca aprove sem o OK do usuário.
+- Metas do cliente (CPA alvo, ROAS alvo, ticket, margem, tipo de conta) ficam em cliente_detalhes; preencha com cliente_atualizar quando o usuário informar.
 - Responda em português.`;
 
 type Req = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
