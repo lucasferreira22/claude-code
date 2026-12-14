@@ -36,6 +36,20 @@ import {
   TIPOS_ITEM,
   TIPOS_PROPOSTA,
 } from "@/lib/playbook";
+import {
+  carregarCatalogo,
+  controlesDe,
+  ErroAuditoria,
+  ESTADO_LABEL,
+  faixaDe,
+  pilaresDe,
+  PLATAFORMAS,
+  QUADRANTES,
+  registrarAuditoria,
+  registroSchema,
+  SEV_LABEL,
+  STATUS_LABEL,
+} from "@/lib/auditoria";
 
 export type Contexto = { userId: string; userNome: string; origem: string };
 
@@ -1549,6 +1563,168 @@ export const FERRAMENTAS: Ferramenta[] = [
       return { ok: true, resultado: r };
     },
   },
+  // ===================== AUDITORIAS (Meta / Google) =====================
+  {
+    nome: "auditoria_catalogo",
+    titulo: "Auditoria: checklist",
+    descricao:
+      "Passo 1 da auditoria de conta: traz o checklist atual (do playbook) da auditoria Meta ou Google: pilares com peso e cada controle com id, gravidade, esforço, como verificar e como corrigir; mais as metas do cliente. Leia também a skill (playbook_ler) e o guia de evidências. Depois levante os dados no NoBreakAds e avalie cada controle.",
+    entrada: z.object({
+      plataforma: z.enum(["META", "GOOGLE"]),
+      cliente: z.string().optional().describe("Nome ou id, para trazer as metas e a última auditoria"),
+    }),
+    somenteLeitura: true,
+    async executar(a, ctx) {
+      const cat = await carregarCatalogo(a.plataforma);
+      let cliente = null;
+      if (a.cliente) {
+        const { id } = await acharCliente(a.cliente);
+        const c = await prisma.client.findUniqueOrThrow({
+          where: { id },
+          select: {
+            id: true,
+            nomeRazaoSocial: true,
+            tipoConta: true,
+            cpaAlvo: true,
+            roasAlvo: true,
+            ticketMedio: true,
+            margemPct: true,
+            nobreakAdsClientId: true,
+            auditorias: {
+              where: { plataforma: a.plataforma },
+              orderBy: { criadoEm: "desc" },
+              take: 1,
+              select: { id: true, criadoEm: true, notaGeral: true, status: true, controles: true },
+            },
+          },
+        });
+        const ult = c.auditorias[0];
+        cliente = {
+          id: c.id,
+          nome: c.nomeRazaoSocial,
+          nobreakAdsVinculado: Boolean(c.nobreakAdsClientId),
+          metas: {
+            tipoConta: c.tipoConta,
+            cpaAlvo: reais(c.cpaAlvo),
+            roasAlvo: c.roasAlvo == null ? null : Number(c.roasAlvo),
+            ticketMedio: reais(c.ticketMedio),
+            margemPct: c.margemPct == null ? null : Number(c.margemPct),
+          },
+          ultimaAuditoria: ult
+            ? {
+                id: ult.id,
+                em: dia(ult.criadoEm),
+                notaGeral: ult.notaGeral == null ? null : Number(ult.notaGeral),
+                reprovados: controlesDe(ult.controles)
+                  .filter((x) => x.estado === "fail")
+                  .map((x) => x.id),
+              }
+            : null,
+        };
+      }
+      return {
+        skill: { slug: cat.slug, versao: cat.skillVersao, guiaDeEvidencias: a.plataforma === "META" ? "references/guia-evidencias-meta.md" : "references/guia-evidencias-google.md", metodo: "references/pesos-e-metodo.md" },
+        comoResponder:
+          "Para cada controle: estado pass (aprovado), fail (reprovado, com evidência obrigatória: número ou observação), unknown (não deu para verificar; reduz a cobertura, não a nota) ou na (não se aplica). Sem CPA alvo, não reprove controles que dependem dele: use unknown. Se uma reprovação tiver correção direta (pausar/ativar, orçamento, negativar), mande 'acao' no mesmo formato das sugestões do Gestor IA para virar botão Aplicar. Depois chame auditoria_registrar.",
+        cliente,
+        pilares: cat.pilares.map((p) => ({ key: p.key, nome: p.nome, peso: p.peso })),
+        controles: cat.controles.map((c) => ({
+          id: c.id,
+          pilar: c.pilar,
+          gravidade: SEV_LABEL[c.sev] ?? c.sev,
+          esforco: c.esforco,
+          automatico: Boolean(c.auto),
+          titulo: c.titulo,
+          verificar: c.verificar,
+        })),
+        tela: url(ctx, "/gestor-ia/auditorias"),
+      };
+    },
+  },
+  {
+    nome: "auditoria_registrar",
+    titulo: "Auditoria: registrar resultado",
+    descricao:
+      "Passo 2: registra a auditoria no CRM. O CRM calcula a nota por pilar, a cobertura, a nota geral (final, provisória ou sem nota) e as prioridades (Fazer já, Planejar, Ajuste rápido, Depois) com o método da versão atual da skill. Reprovações de impacto alto viram sugestões no Gestor IA (com Aplicar quando houver ação); sugestões antigas de itens agora aprovados são dadas como feitas.",
+    entrada: z.object({ cliente: z.string().describe("Nome ou id do cliente") }).merge(registroSchema),
+    async executar(a, ctx) {
+      const { id } = await acharCliente(a.cliente);
+      const r = await registrarAuditoria(id, a, `Claude (conversa de ${ctx.userNome})`, ctx.userId);
+      revalidar("/gestor-ia", "/gestor-ia/auditorias", `/clientes/${id}`);
+      return { ...r, url: url(ctx, `/gestor-ia/auditorias/${r.id}`) };
+    },
+  },
+  {
+    nome: "auditorias_listar",
+    titulo: "Auditorias: histórico",
+    descricao:
+      "Histórico de auditorias (notas, cobertura, evolução). Com auditoria_id, traz o detalhe completo: pilares, todos os controles com estado e evidência, e prioridades.",
+    entrada: z.object({
+      cliente: z.string().optional(),
+      plataforma: z.enum(["META", "GOOGLE"]).optional(),
+      auditoria_id: z.string().optional(),
+    }),
+    somenteLeitura: true,
+    async executar(a, ctx) {
+      if (a.auditoria_id) {
+        const x = await prisma.auditoria.findUnique({
+          where: { id: a.auditoria_id },
+          include: { client: { select: { nomeRazaoSocial: true } } },
+        });
+        if (!x) throw new ErroFerramenta("Auditoria não encontrada.");
+        const nota = x.notaGeral == null ? null : Number(x.notaGeral);
+        return {
+          id: x.id,
+          cliente: x.client.nomeRazaoSocial,
+          plataforma: x.plataforma,
+          em: x.criadoEm.toISOString(),
+          periodo: x.periodo,
+          skill: `${x.skillSlug} v${x.skillVersao}`,
+          status: STATUS_LABEL[x.status] ?? x.status,
+          notaGeral: nota,
+          faixa: faixaDe(nota),
+          cobertura: Number(x.cobertura),
+          resumo: x.resumo,
+          parametros: x.parametros,
+          pilares: pilaresDe(x.pilares),
+          controles: controlesDe(x.controles).map((c) => ({
+            id: c.id,
+            titulo: c.titulo,
+            pilar: c.pilar,
+            estado: ESTADO_LABEL[c.estado],
+            gravidade: SEV_LABEL[c.sev] ?? c.sev,
+            evidencia: c.evidencia,
+            prioridade: c.quadrante ? QUADRANTES[c.quadrante] : null,
+          })),
+          url: url(ctx, `/gestor-ia/auditorias/${x.id}`),
+        };
+      }
+      const where: Prisma.AuditoriaWhereInput = {};
+      if (a.cliente) where.clientId = (await acharCliente(a.cliente)).id;
+      if (a.plataforma) where.plataforma = a.plataforma;
+      const xs = await prisma.auditoria.findMany({
+        where,
+        orderBy: { criadoEm: "desc" },
+        take: 100,
+        select: { id: true, plataforma: true, criadoEm: true, status: true, notaGeral: true, cobertura: true, skillVersao: true, client: { select: { nomeRazaoSocial: true } } },
+      });
+      return {
+        quantidade: xs.length,
+        auditorias: xs.map((x) => ({
+          id: x.id,
+          cliente: x.client.nomeRazaoSocial,
+          plataforma: PLATAFORMAS[x.plataforma as "META" | "GOOGLE"]?.nome ?? x.plataforma,
+          em: dia(x.criadoEm),
+          status: STATUS_LABEL[x.status] ?? x.status,
+          notaGeral: x.notaGeral == null ? null : Number(x.notaGeral),
+          faixa: faixaDe(x.notaGeral == null ? null : Number(x.notaGeral)),
+          cobertura: Number(x.cobertura),
+          versaoDoChecklist: x.skillVersao,
+        })),
+        tela: url(ctx, "/gestor-ia/auditorias"),
+      };
+    },
+  },
 ];
 
 // ---------------------------------------------------------------------------
@@ -1584,7 +1760,7 @@ export async function chamarFerramenta(nome: string, args: unknown, ctx: Context
   try {
     return await f.executar(parsed.data, ctx);
   } catch (e) {
-    if (e instanceof ErroPlaybook) throw new ErroFerramenta(e.message);
+    if (e instanceof ErroPlaybook || e instanceof ErroAuditoria) throw new ErroFerramenta(e.message);
     throw e;
   }
 }

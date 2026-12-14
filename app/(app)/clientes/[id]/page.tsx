@@ -9,6 +9,7 @@ import type { MetaPeriodo } from "@/lib/meta";
 import { nobreakadsConectado } from "@/lib/nobreakads-oauth";
 import { vincularNobreakAds } from "@/lib/actions/nobreakads";
 import { SugestaoCard } from "@/components/sugestao-card";
+import { FaixaBadge } from "@/components/auditoria-ui";
 import { selectSugestao } from "@/lib/gestor-ia";
 import { NoteForm } from "@/components/note-form";
 import { DeleteButton } from "@/components/delete-button";
@@ -74,7 +75,7 @@ export default async function ClienteDetailPage({
 
   if (!client) notFound();
 
-  const [nbConectado, sugestoes] = await Promise.all([
+  const [nbConectado, sugestoes, auditorias] = await Promise.all([
     nobreakadsConectado(),
     prisma.gestorSugestao
       .findMany({
@@ -83,7 +84,19 @@ export default async function ClienteDetailPage({
         select: selectSugestao,
       })
       .catch(() => []),
+    prisma.auditoria
+      .findMany({
+        where: { clientId: client.id },
+        orderBy: { criadoEm: "desc" },
+        take: 10,
+        select: { id: true, plataforma: true, notaGeral: true, cobertura: true, status: true, criadoEm: true },
+      })
+      .catch(() => []),
   ]);
+  // Última auditoria de cada plataforma.
+  const ultimasAud = ["META", "GOOGLE"]
+    .map((p) => auditorias.find((a) => a.plataforma === p))
+    .filter((a): a is (typeof auditorias)[number] => Boolean(a));
 
   // Demandas pendentes do cliente no Todoist (null = integração off/erro).
   const demandas = await getDemandasDoCliente(client.nomeRazaoSocial);
@@ -343,6 +356,39 @@ export default async function ClienteDetailPage({
                 </button>
               </div>
             </form>
+          </section>
+
+          {/* Auditorias de conta (Meta/Google) */}
+          <section className="card p-6">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="text-sm font-semibold uppercase tracking-wide text-text-secondary">Auditorias de conta</h2>
+              <Link href="/gestor-ia/auditorias" className="text-sm text-accent-primary hover:underline">
+                Ver todas
+              </Link>
+            </div>
+            {ultimasAud.length === 0 ? (
+              <p className="text-sm text-text-muted">
+                Nenhuma auditoria ainda. Peça no Claude: “faz a auditoria Meta do {client.nomeRazaoSocial}”.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {ultimasAud.map((a) => {
+                  const nota = a.notaGeral == null ? null : Number(a.notaGeral);
+                  return (
+                    <li key={a.id}>
+                      <Link href={`/gestor-ia/auditorias/${a.id}`} className="flex flex-wrap items-center gap-2 hover:underline">
+                        <span className="font-medium">{a.plataforma === "META" ? "Meta Ads" : "Google Ads"}</span>
+                        <span className="text-lg font-semibold tabular-nums">{nota == null ? "—" : nota.toLocaleString("pt-BR")}</span>
+                        <FaixaBadge nota={nota} />
+                        <span className="text-xs text-text-muted">
+                          cobertura {Number(a.cobertura).toLocaleString("pt-BR")}% · {formatDate(a.criadoEm)}
+                        </span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </section>
 
           {/* Vínculo com o NoBreakAds (só recorrentes) */}
