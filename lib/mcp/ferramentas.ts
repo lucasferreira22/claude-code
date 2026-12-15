@@ -36,6 +36,7 @@ import {
   TIPOS_ITEM,
   TIPOS_PROPOSTA,
 } from "@/lib/playbook";
+import { placar, processarReleituras, rotuloRecomendacao, VEREDITO_LABEL, type Leitura } from "@/lib/intervencoes";
 import {
   carregarCatalogo,
   controlesDe,
@@ -1392,6 +1393,48 @@ export const FERRAMENTAS: Ferramenta[] = [
       await prisma.gestorNota.delete({ where: { id: a.nota_id } });
       revalidar("/gestor-ia");
       return { ok: true };
+    },
+  },
+  {
+    nome: "gestor_resultados",
+    titulo: "Resultados das ações aplicadas",
+    descricao:
+      "Placar das recomendações (quantas vezes melhorou, ficou estável, piorou ou foi inconclusivo, medido 7 dias depois x 7 antes) e o resultado de cada ação aplicada pelo CRM. Use para decidir o que recomendar. Com ler_agora=true roda a releitura das janelas que já fecharam.",
+    entrada: z.object({
+      cliente: z.string().optional(),
+      ler_agora: z.boolean().optional(),
+    }),
+    async executar(a, ctx) {
+      const leitura = a.ler_agora ? await processarReleituras() : null;
+      const clientId = a.cliente ? (await acharCliente(a.cliente)).id : undefined;
+      const [tabela, xs] = await Promise.all([
+        placar(clientId),
+        prisma.intervencao.findMany({
+          where: clientId ? { clientId } : {},
+          orderBy: { aplicadaEm: "desc" },
+          take: 50,
+          include: { sugestao: { select: { titulo: true, clienteNome: true } } },
+        }),
+      ]);
+      return {
+        ...(leitura ? { leituraAgora: leitura } : {}),
+        placar: tabela,
+        acoes: xs.map((i) => {
+          const d3 = i.d3 as Leitura | null;
+          const d7 = i.d7 as Leitura | null;
+          return {
+            cliente: i.sugestao.clienteNome,
+            sugestao: i.sugestao.titulo,
+            recomendacao: rotuloRecomendacao(i.tipoAcao, i.nivel, i.plataforma),
+            aplicadaEm: dia(i.aplicadaEm),
+            status: i.status,
+            d3: d3 ? { veredito: VEREDITO_LABEL[d3.veredito], motivo: d3.motivo } : null,
+            d7: d7 ? { veredito: VEREDITO_LABEL[d7.veredito], motivo: d7.motivo } : null,
+            erro: i.erro,
+          };
+        }),
+        tela: url(ctx, "/gestor-ia/resultados"),
+      };
     },
   },
   {

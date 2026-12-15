@@ -21,6 +21,7 @@ export type SugestaoView = {
   execucao?: unknown;
   aplicadaEm?: Date | null;
   auditoriaId?: string | null;
+  intervencao?: { veredito: string | null; status: string; d3: unknown } | null;
   client?: { nobreakAdsClientId: string | null } | null;
   notas?: {
     id: string;
@@ -106,6 +107,15 @@ export function SugestaoCard({
           <p className="font-medium text-text-primary">{s.titulo}</p>
           {s.detalhe && (
             <p className="whitespace-pre-wrap text-sm text-text-secondary">{s.detalhe}</p>
+          )}
+          {s.intervencao && (
+            <Link href="/gestor-ia/resultados" className="text-xs text-text-secondary underline">
+              {s.intervencao.veredito
+                ? `Resultado (7 dias): ${({ MELHOROU: "melhorou ▲", PIOROU: "piorou ▼", ESTAVEL: "estável", INCONCLUSIVO: "inconclusivo" } as Record<string, string>)[s.intervencao.veredito] ?? s.intervencao.veredito}`
+                : s.intervencao.d3
+                  ? `Leitura de 3 dias: ${({ MELHOROU: "melhorou ▲", PIOROU: "piorou ▼", ESTAVEL: "estável", INCONCLUSIVO: "inconclusivo" } as Record<string, string>)[(s.intervencao.d3 as { veredito?: string }).veredito ?? ""] ?? "lida"} (D+7 pendente)`
+                  : "Resultado: aguardando a janela de 3 dias"}
+            </Link>
           )}
           {s.auditoriaId && (
             <Link href={`/gestor-ia/auditorias/${s.auditoriaId}`} className="text-xs text-accent-primary underline">

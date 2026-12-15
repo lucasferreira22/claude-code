@@ -150,6 +150,7 @@ model Client {
   ticketMedio Decimal? @db.Decimal(12, 2)
   margemPct   Decimal? @db.Decimal(5, 2)
   auditorias  Auditoria[]
+  intervencoes Intervencao[]
 
   observacoes String?
 
@@ -409,6 +410,8 @@ model GestorSugestao {
   auditoriaId    String?
   // Item da auditoria que gerou a sugestão (ex.: M-C4), para não duplicar.
   controleId     String?
+  // Releitura D+3/D+7 depois de aplicada (ciclo de aprendizado).
+  intervencao    Intervencao?
   // Cliente do CRM (casado pelo id do NoBreakAds ou pelo nome). Null = não achou.
   client         Client?            @relation(fields: [clientId], references: [id], onDelete: SetNull)
   clientId       String?
@@ -634,4 +637,37 @@ model Auditoria {
 
   @@index([clientId, plataforma, criadoEm])
   @@map("auditorias")
+}
+
+// Ação aplicada pelo CRM e a leitura do efeito: janela fechada de 3 e de 7
+// dias depois da mudança contra uma janela igual antes. O veredito é
+// calculado em código e alimenta o placar das recomendações.
+model Intervencao {
+  id          String         @id @default(cuid())
+  sugestao    GestorSugestao @relation(fields: [sugestaoId], references: [id], onDelete: Cascade)
+  sugestaoId  String         @unique
+  client      Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  clientId    String?
+  plataforma  String
+  tipoAcao    String
+  nivel       String
+  accountId   String
+  objetoIds   String[]
+  // Onde o efeito é medido: { nivel, id, nome? } (conjunto, campanha ou conta)
+  escopo      Json?
+  aplicadaEm  DateTime
+  d3          Json?
+  d7          Json?
+  // Veredito final (o do D+7): MELHOROU, PIOROU, ESTAVEL ou INCONCLUSIVO
+  veredito    String?
+  // AGUARDANDO, CONCLUIDA ou ERRO
+  status      String         @default("AGUARDANDO")
+  erro        String?
+  tentativas  Int            @default(0)
+  criadoEm    DateTime       @default(now())
+  atualizadoEm DateTime      @updatedAt
+
+  @@index([status])
+  @@index([clientId])
+  @@map("intervencoes")
 }

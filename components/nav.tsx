@@ -96,6 +96,11 @@ function montarMenu(categorias: { id: string; nome: string }[]): Secao[] {
               ativo: (p, aba) => p === "/gestor-ia" && aba === "notas",
             },
             {
+              href: "/gestor-ia/resultados",
+              label: "Resultados",
+              ativo: (p) => p.startsWith("/gestor-ia/resultados"),
+            },
+            {
               href: "/gestor-ia/auditorias",
               label: "Auditorias",
               ativo: (p) => p.startsWith("/gestor-ia/auditorias"),
