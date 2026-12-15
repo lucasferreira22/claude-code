@@ -53,4 +53,6 @@ export const CATEGORIA_LABEL: Record<string, string> = {
   atendimento: "Atendimento",
   gestao: "Gestão",
   conteudo: "Conteúdo",
+  relacionamento: "Cliente e relacionamento",
+  equipe: "Equipe de agentes",
 };
