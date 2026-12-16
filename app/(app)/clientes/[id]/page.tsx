@@ -7,7 +7,8 @@ import { getDemandasDoCliente } from "@/lib/todoist";
 import { MetaMetrics } from "@/components/meta-metrics";
 import type { MetaPeriodo } from "@/lib/meta";
 import { nobreakadsConectado } from "@/lib/nobreakads-oauth";
-import { vincularNobreakAds } from "@/lib/actions/nobreakads";
+import { vincularNobreakAds, vincularNobreakAdsEscolhido } from "@/lib/actions/nobreakads";
+import { candidatosVinculo, type CandidatoNb } from "@/lib/nobreakads-sync";
 import { SugestaoCard } from "@/components/sugestao-card";
 import { FaixaBadge } from "@/components/auditoria-ui";
 import { LimitesMonitor } from "@/components/limites-monitor";
@@ -44,7 +45,7 @@ export default async function ClienteDetailPage({
   searchParams,
 }: {
   params: { id: string };
-  searchParams: { meta?: string; erroCal?: string; calOk?: string; limOk?: string };
+  searchParams: { meta?: string; erroCal?: string; calOk?: string; limOk?: string; nbOk?: string; nbErro?: string };
 }) {
   const metaPeriodo: MetaPeriodo =
     searchParams.meta === "last_30d" || searchParams.meta === "last_7d"
@@ -96,6 +97,17 @@ export default async function ClienteDetailPage({
       .catch(() => []),
     carregarRegras(),
   ]);
+  // Cliente recorrente sem vínculo: lista os cadastros do NoBreakAds ainda
+  // livres, o mais parecido primeiro, para escolher (nada é criado lá).
+  let candidatosNb: CandidatoNb[] = [];
+  let erroCandidatosNb: string | null = null;
+  if (nbConectado && client.categoria === "RECORRENTE" && !client.nobreakAdsClientId) {
+    try {
+      candidatosNb = await candidatosVinculo(client.id);
+    } catch (e) {
+      erroCandidatosNb = e instanceof Error ? e.message : String(e);
+    }
+  }
   // Última auditoria de cada plataforma.
   const ultimasAud = ["META", "GOOGLE"]
     .map((p) => auditorias.find((a) => a.plataforma === p))
@@ -409,7 +421,7 @@ export default async function ClienteDetailPage({
 
           {/* Vínculo com o NoBreakAds (só recorrentes) */}
           {nbConectado && client.categoria === "RECORRENTE" && (
-            <section className="card flex flex-wrap items-center justify-between gap-3 p-4">
+            <section id="nobreakads" className="card space-y-3 p-4">
               <div className="text-sm">
                 <span className="font-semibold text-text-primary">NoBreakAds</span>{" "}
                 {client.nobreakAdsClientId ? (
@@ -420,15 +432,53 @@ export default async function ClienteDetailPage({
                 <p className="mt-1 text-xs text-text-muted">
                   {client.nobreakAdsClientId
                     ? "Pausar o cliente no funil desativa ele lá; voltar para uma etapa ativa reativa."
-                    : "Vincula pelo nome ao cadastro existente lá — ou cadastra, se não existir."}
+                    : "Escolha qual cliente do NoBreakAds corresponde a este. Só aparecem os que ainda não estão vinculados, o mais parecido primeiro. Nada é criado lá."}
                 </p>
               </div>
+              {searchParams?.nbOk && client.nobreakAdsClientId && (
+                <p className="text-xs text-status-success">Vínculo salvo.</p>
+              )}
+              {searchParams?.nbErro && !client.nobreakAdsClientId && (
+                <p className="text-xs text-status-error">{searchParams.nbErro}</p>
+              )}
               {!client.nobreakAdsClientId && (
-                <form action={vincularNobreakAds.bind(null, client.id)}>
-                  <button type="submit" className="btn-secondary">
-                    Vincular ao NoBreakAds
-                  </button>
-                </form>
+                <>
+                  {erroCandidatosNb ? (
+                    <p className="text-xs text-status-error">
+                      Não foi possível listar os clientes do NoBreakAds: {erroCandidatosNb}
+                    </p>
+                  ) : candidatosNb.length === 0 ? (
+                    <p className="text-xs text-text-muted">
+                      Todos os clientes do NoBreakAds já estão vinculados a outro cliente do CRM.
+                    </p>
+                  ) : (
+                    <form
+                      action={vincularNobreakAdsEscolhido.bind(null, client.id)}
+                      className="flex flex-wrap items-center gap-2"
+                    >
+                      <label htmlFor="nbId" className="sr-only">
+                        Cliente no NoBreakAds
+                      </label>
+                      <select id="nbId" name="nbId" className="input max-w-full flex-1 sm:max-w-sm" defaultValue={candidatosNb[0].id}>
+                        {candidatosNb.map((n) => (
+                          <option key={n.id} value={n.id}>
+                            {n.trade_name}
+                            {n.is_active ? "" : " (inativo)"}
+                          </option>
+                        ))}
+                      </select>
+                      <button type="submit" className="btn-primary">
+                        Vincular
+                      </button>
+                    </form>
+                  )}
+                  <form action={vincularNobreakAds.bind(null, client.id)} className="text-xs text-text-muted">
+                    Não está na lista?{" "}
+                    <button type="submit" className="underline hover:text-text-primary">
+                      Procurar pelo mesmo nome ou cadastrar novo no NoBreakAds
+                    </button>
+                  </form>
+                </>
               )}
             </section>
           )}

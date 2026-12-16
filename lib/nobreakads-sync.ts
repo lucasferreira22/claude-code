@@ -11,7 +11,10 @@ import {
   buscarClientesNb,
   criarClienteNb,
   definirAtivoNb,
+  listarClientesNb,
   nobreakadsConectado,
+  semelhancaNome,
+  type ClienteNb,
 } from "@/lib/nobreakads";
 
 export type ResultadoSync = { ok: boolean; mensagem: string } | null;
@@ -167,4 +170,93 @@ export async function sincronizarEtapa(
     await registrar(clientId, mensagem);
     return { ok: false, mensagem };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Vínculo por escolha: quando o nome no CRM é diferente do nome no NoBreakAds,
+// o usuário escolhe o cadastro de lá numa lista. Nada é criado.
+// ---------------------------------------------------------------------------
+
+export type CandidatoNb = ClienteNb & { pontos: number };
+
+// Clientes do NoBreakAds ainda sem vínculo no CRM, o mais parecido primeiro.
+export async function candidatosVinculo(clientId: string): Promise<CandidatoNb[]> {
+  const c = await prisma.client.findUnique({
+    where: { id: clientId },
+    select: { nomeRazaoSocial: true },
+  });
+  if (!c) return [];
+  const [todos, vinculados] = await Promise.all([
+    listarClientesNb(),
+    prisma.client.findMany({
+      where: { nobreakAdsClientId: { not: null } },
+      select: { nobreakAdsClientId: true },
+    }),
+  ]);
+  const usados = new Set(vinculados.map((v) => v.nobreakAdsClientId));
+  return todos
+    .filter((n) => !usados.has(n.id))
+    .map((n) => ({ ...n, pontos: semelhancaNome(c.nomeRazaoSocial, n.trade_name) }))
+    .sort(
+      (a, b) =>
+        b.pontos - a.pontos ||
+        Number(b.is_active) - Number(a.is_active) ||
+        a.trade_name.localeCompare(b.trade_name, "pt-BR")
+    );
+}
+
+// Vincula ao cadastro escolhido (id do NoBreakAds). Só leitura lá: não cria
+// nem altera nada no NoBreakAds.
+export async function vincularExistente(
+  clientId: string,
+  nobreakadsId: string
+): Promise<{ ok: boolean; mensagem: string }> {
+  const nbId = nobreakadsId.trim();
+  if (!nbId) return { ok: false, mensagem: "Escolha o cliente do NoBreakAds." };
+  if (!(await nobreakadsConectado()))
+    return { ok: false, mensagem: "O NoBreakAds não está conectado." };
+
+  const c = await prisma.client.findUnique({
+    where: { id: clientId },
+    select: { nomeRazaoSocial: true, nobreakAdsClientId: true },
+  });
+  if (!c) return { ok: false, mensagem: "Cliente não encontrado." };
+  if (c.nobreakAdsClientId === nbId)
+    return { ok: true, mensagem: "Este cliente já está vinculado a esse cadastro." };
+  if (c.nobreakAdsClientId)
+    return {
+      ok: false,
+      mensagem: "Este cliente já está vinculado a outro cadastro do NoBreakAds.",
+    };
+
+  const outro = await prisma.client.findFirst({
+    where: { nobreakAdsClientId: nbId },
+    select: { nomeRazaoSocial: true },
+  });
+  if (outro)
+    return {
+      ok: false,
+      mensagem: `Esse cadastro do NoBreakAds já está vinculado a "${outro.nomeRazaoSocial}".`,
+    };
+
+  let alvo: ClienteNb | undefined;
+  try {
+    alvo = (await listarClientesNb()).find((n) => n.id === nbId);
+  } catch (e) {
+    return { ok: false, mensagem: `Não foi possível consultar o NoBreakAds: ${erroMsg(e)}` };
+  }
+  if (!alvo) return { ok: false, mensagem: "Esse cliente não existe no NoBreakAds." };
+
+  // Grava só se continuar sem vínculo (evita corrida com outro clique).
+  const r = await prisma.client.updateMany({
+    where: { id: clientId, nobreakAdsClientId: null },
+    data: { nobreakAdsClientId: nbId },
+  });
+  if (r.count === 0)
+    return { ok: false, mensagem: "O cliente foi vinculado por outra ação; recarregue a página." };
+
+  const inativo = alvo.is_active ? "" : " (está inativo lá)";
+  const mensagem = `Vinculado ao cadastro "${alvo.trade_name}"${inativo}, escolhido manualmente.`;
+  await registrar(clientId, mensagem);
+  return { ok: true, mensagem };
 }
