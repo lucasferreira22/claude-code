@@ -14,6 +14,7 @@ export async function GET(req: NextRequest) {
   if (!(await rotinaAutorizada(auth))) return NextResponse.json({ erro: "Não autorizado" }, { status: 401 });
   try {
     const r = await rodarDiario({ tempoMaxMs: 48_000 });
+    if (r.ocupado) return NextResponse.json({ ok: true, ocupado: true, aviso: "Outra execução já está rodando." });
     if (r.continuar) {
       // Dispara a próxima parte sem esperar por ela.
       await fetch(`${origemDe(req.headers, req.url)}/api/cron/diario`, {

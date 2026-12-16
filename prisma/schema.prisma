@@ -693,6 +693,8 @@ model MonitorExecucao {
   calibrados   Int       @default(0)
   erros        Json?
   chamadas     Int       @default(0)
+  // Trava: só uma execução por vez (agendamento, continuação e "Rodar agora").
+  travadoAte   DateTime?
   atualizadoEm DateTime  @updatedAt
 
   @@map("monitor_execucoes")

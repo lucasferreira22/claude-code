@@ -1446,7 +1446,7 @@ export const FERRAMENTAS: Ferramenta[] = [
           processados: r.exec.processados,
           clientes: r.exec.clientes,
           alertasAtivos: r.exec.alertas,
-          aviso: r.continuar ? "Parcial: chame de novo para continuar." : r.exec.concluidoEm ? "Rotina de hoje concluída." : undefined,
+          aviso: r.ocupado ? "Já está rodando agora; tente de novo em instantes." : r.continuar ? "Parcial: chame de novo para continuar." : r.exec.concluidoEm ? "Rotina de hoje concluída." : undefined,
         };
       }
       if (!a.cliente) throw new ErroFerramenta("Informe o cliente.");
