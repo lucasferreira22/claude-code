@@ -248,7 +248,46 @@ export function normalizarNome(s: string): string {
     .trim();
 }
 
-type ClienteNb = { id: string; trade_name: string; is_active: boolean };
+export type ClienteNb = { id: string; trade_name: string; is_active: boolean };
+
+// Todos os clientes da agência no NoBreakAds (ativos e inativos), paginado.
+export async function listarClientesNb(): Promise<ClienteNb[]> {
+  const s = await abrirSessao();
+  const todos: ClienteNb[] = [];
+  for (let page = 1; page <= 20; page++) {
+    const r = await s.chamar<{ data?: ClienteNb[]; meta?: { total_pages?: number } }>(
+      "list_clients",
+      { limit: 100, page }
+    );
+    const lote = r?.data ?? [];
+    for (const c of lote) {
+      if (c?.id) todos.push({ ...c, trade_name: limparMarcadores(String(c.trade_name ?? "")) });
+    }
+    if (lote.length === 0 || page >= (r?.meta?.total_pages ?? 1)) break;
+  }
+  return todos;
+}
+
+const PALAVRAS_VAZIAS = new Set(["de", "da", "do", "das", "dos", "e", "a", "o", "ltda", "me", "eireli"]);
+
+// Pontua o quanto dois nomes se parecem: cada palavra de um que aparece no
+// outro (ignorando acento, espaço e pontuação) soma; palavras longas pesam mais.
+export function semelhancaNome(a: string, b: string): number {
+  const palavras = (s: string) =>
+    normalizarNome(s)
+      .replace(/[^a-z0-9 ]/g, " ")
+      .split(" ")
+      .filter((p) => p.length >= 2 && !PALAVRAS_VAZIAS.has(p));
+  const junto = (s: string) => normalizarNome(s).replace(/[^a-z0-9]/g, "");
+  const pa = palavras(a);
+  const pb = palavras(b);
+  const ja = junto(a);
+  const jb = junto(b);
+  let pontos = 0;
+  for (const p of pa) if (jb.includes(p)) pontos += p.length >= 4 ? 2 : 1;
+  for (const p of pb) if (ja.includes(p)) pontos += p.length >= 4 ? 2 : 1;
+  return pontos;
+}
 
 // Procura um cliente pelo nome. `exato` só é preenchido se o nome bater
 // exatamente (ignorando acento/maiúsculas) — evita vincular ao cliente errado.

@@ -22,7 +22,7 @@ import {
 } from "@/lib/custom-charges";
 import { CATEGORIA_LABELS, STAGE_PRESET_COLORS, currentCompetencia } from "@/lib/labels";
 import { dataVencimentoAtraso, listarAtrasados } from "@/lib/atrasados";
-import { sincronizarCadastro, sincronizarEtapa } from "@/lib/nobreakads-sync";
+import { candidatosVinculo, sincronizarCadastro, sincronizarEtapa, vincularExistente } from "@/lib/nobreakads-sync";
 import { descreverAcao, acaoSchema } from "@/lib/gestor-ia";
 import { confirmarAcaoSugestao, prepararAcaoSugestao } from "@/lib/gestor-aplicar";
 import { getTarefasOperacional, todoistConfigurado } from "@/lib/todoist";
@@ -946,10 +946,39 @@ export const FERRAMENTAS: Ferramenta[] = [
   {
     nome: "cliente_vincular_nobreakads",
     titulo: "Vincular cliente ao NoBreakAds",
-    descricao: "Procura o cliente (recorrente) no NoBreakAds pelo nome e vincula; se não existir, cadastra lá.",
-    entrada: z.object({ cliente: z.string() }),
+    descricao:
+      "Vincula um cliente do CRM ao cadastro dele no NoBreakAds. Prefira: listar=true (mostra os clientes do NoBreakAds ainda sem vínculo, o mais parecido primeiro) e depois nobreakads_id com o id escolhido — isso só vincula, nada é criado. Sem nobreakads_id e sem listar, procura pelo nome IGUAL e, se não houver nada parecido, CADASTRA um cliente novo no NoBreakAds (só recorrentes); use isso apenas quando o cliente ainda não existe lá.",
+    entrada: z.object({
+      cliente: z.string(),
+      listar: z.boolean().optional().describe("true = só lista os candidatos do NoBreakAds"),
+      nobreakads_id: z.string().optional().describe("Id do cliente no NoBreakAds (de listar=true) para vincular sem criar nada"),
+    }),
     async executar(a) {
       const { id } = await acharCliente(a.cliente);
+      if (a.listar) {
+        const atual = await prisma.client.findUnique({
+          where: { id },
+          select: { nomeRazaoSocial: true, nobreakAdsClientId: true },
+        });
+        const candidatos = await candidatosVinculo(id);
+        return {
+          cliente: atual?.nomeRazaoSocial,
+          ja_vinculado: atual?.nobreakAdsClientId ?? null,
+          candidatos: candidatos.slice(0, 25).map((n) => ({
+            nobreakads_id: n.id,
+            nome: n.trade_name,
+            ativo: n.is_active,
+            semelhanca: n.pontos,
+          })),
+          total_sem_vinculo: candidatos.length,
+        };
+      }
+      if (a.nobreakads_id) {
+        const r = await vincularExistente(id, a.nobreakads_id);
+        revalidar(`/clientes/${id}`);
+        if (!r.ok) throw new ErroFerramenta(r.mensagem);
+        return r;
+      }
       const r = await sincronizarCadastro(id);
       revalidar(`/clientes/${id}`);
       return r ?? { ok: false, mensagem: "Sem ação: o NoBreakAds não está conectado ou o cliente não é recorrente." };
