@@ -579,21 +579,43 @@ export async function monitorarCliente(
 }
 
 const MAX_CHAMADAS_DIA = 30;
+
+// Alertas ativos agora (contado no banco, não somado por rodada).
+const contarAlertas = () => prisma.gestorSugestao.count({ where: { status: "PENDENTE", controleId: { startsWith: PREFIXO_ALERTA } } });
 const CALIBRAR_POR_DIA = 3;
 
 export async function rodarDiario(opts: { tempoMaxMs?: number; agora?: Date; sessao?: SessaoMcp } = {}) {
   const inicio = Date.now();
   const tempoMax = opts.tempoMaxMs ?? 45_000;
   const sobra = () => tempoMax - (Date.now() - inicio);
-  // Folga mínima para começar mais um cliente / uma calibração, proporcional
-  // ao tempo da chamada (senão uma chamada curta nunca calibraria).
-  const folgaCliente = Math.min(8_000, tempoMax * 0.3);
-  const folgaCalibracao = Math.min(15_000, tempoMax * 0.6);
   const hoje = diaSP(opts.agora ?? new Date());
   let exec = await prisma.monitorExecucao.upsert({ where: { dia: hoje }, create: { dia: hoje }, update: {} });
   if (exec.concluidoEm) return { continuar: false, exec };
   if (exec.chamadas >= MAX_CHAMADAS_DIA) return { continuar: false, exec };
-  exec = await prisma.monitorExecucao.update({ where: { id: exec.id }, data: { chamadas: { increment: 1 } } });
+  // Trava com prazo: se outra execução está rodando, esta não faz nada.
+  const trava = await prisma.monitorExecucao.updateMany({
+    where: { id: exec.id, OR: [{ travadoAte: null }, { travadoAte: { lt: new Date() } }] },
+    data: { travadoAte: new Date(Date.now() + tempoMax + 20_000), chamadas: { increment: 1 } },
+  });
+  if (trava.count !== 1) return { continuar: false, ocupado: true, exec };
+  try {
+    return await rodarComTrava(exec.id, { hoje, sobra, tempoMax, sessao: opts.sessao });
+  } finally {
+    await prisma.monitorExecucao.update({ where: { id: exec.id }, data: { travadoAte: null } }).catch(() => {});
+  }
+}
+
+async function rodarComTrava(
+  execId: string,
+  o: { hoje: string; sobra: () => number; tempoMax: number; sessao?: SessaoMcp }
+): Promise<{ continuar: boolean; ocupado?: boolean; exec: Awaited<ReturnType<typeof prisma.monitorExecucao.findUniqueOrThrow>> }> {
+  const { hoje, sobra, tempoMax } = o;
+  const opts = { sessao: o.sessao };
+  let exec = await prisma.monitorExecucao.findUniqueOrThrow({ where: { id: execId } });
+  // Folga mínima para começar mais um cliente / uma calibração, proporcional
+  // ao tempo da chamada (senão uma chamada curta nunca calibraria).
+  const folgaCliente = Math.min(8_000, tempoMax * 0.3);
+  const folgaCalibracao = Math.min(15_000, tempoMax * 0.6);
   const erros = ((exec.erros as { cliente: string; erro: string }[] | null) ?? []).slice(-50);
 
   // 1) Releituras D+3/D+7 (uma vez por dia)
@@ -624,9 +646,10 @@ export async function rodarDiario(opts: { tempoMaxMs?: number; agora?: Date; ses
       }
       try {
         const r = await monitorarCliente(c, { sessao: s, hoje, regras, saldos });
+        void r;
         exec = await prisma.monitorExecucao.update({
           where: { id: exec.id },
-          data: { cursor: c.id, processados: { increment: 1 }, alertas: { increment: r.ativos }, clientes: clientes.length },
+          data: { cursor: c.id, processados: { increment: 1 }, alertas: await contarAlertas(), clientes: clientes.length },
         });
       } catch (e) {
         erros.push({ cliente: c.nomeRazaoSocial, erro: (e instanceof Error ? e.message : String(e)).slice(0, 300) });
@@ -657,6 +680,9 @@ export async function rodarDiario(opts: { tempoMaxMs?: number; agora?: Date; ses
     }
   }
 
-  exec = await prisma.monitorExecucao.update({ where: { id: exec.id }, data: { concluidoEm: new Date(), clientes: clientes.length, erros } });
+  exec = await prisma.monitorExecucao.update({
+    where: { id: exec.id },
+    data: { concluidoEm: new Date(), clientes: clientes.length, erros, alertas: await contarAlertas() },
+  });
   return { continuar: false, exec };
 }

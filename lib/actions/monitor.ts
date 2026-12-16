@@ -22,7 +22,9 @@ export async function rodarMonitorAction() {
     let r = await rodarDiario({ tempoMaxMs: 45_000 });
     while (r.continuar && Date.now() - inicio < 40_000) r = await rodarDiario({ tempoMaxMs: 50_000 - (Date.now() - inicio) });
     const e = r.exec;
-    msg = r.continuar
+    msg = r.ocupado
+      ? "O monitor já está rodando agora (agendamento ou outro clique). Aguarde um pouco e recarregue."
+      : r.continuar
       ? `Parcial: ${e.processados} de ${e.clientes} cliente(s) lidos. Clique de novo para continuar.`
       : `Concluído: ${e.processados} cliente(s), ${e.alertas} alerta(s) ativo(s), ${e.calibrados} calibração(ões) hoje.`;
   } catch (e) {
