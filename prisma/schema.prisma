@@ -151,6 +151,11 @@ model Client {
   margemPct   Decimal? @db.Decimal(5, 2)
   auditorias  Auditoria[]
   intervencoes Intervencao[]
+  // Calibração do monitor (por plataforma, a partir do histórico da conta)
+  // e ajustes manuais dos limites, que valem por cima de tudo.
+  calibracao      Json?
+  calibradoEm     DateTime?
+  limitesManuais  Json?
 
   observacoes String?
 
@@ -670,4 +675,25 @@ model Intervencao {
   @@index([status])
   @@index([clientId])
   @@map("intervencoes")
+}
+
+// Execução diária do monitor (uma por dia). Guarda o progresso para a rotina
+// continuar de onde parou quando o tempo de uma chamada acaba.
+model MonitorExecucao {
+  id           String    @id @default(cuid())
+  dia          String    @unique // AAAA-MM-DD (São Paulo)
+  iniciadoEm   DateTime  @default(now())
+  concluidoEm  DateTime?
+  clientes     Int       @default(0)
+  processados  Int       @default(0)
+  alertas      Int       @default(0)
+  // Último cliente processado (ordem por id) e etapas já feitas
+  cursor       String?
+  releituras   Json?
+  calibrados   Int       @default(0)
+  erros        Json?
+  chamadas     Int       @default(0)
+  atualizadoEm DateTime  @updatedAt
+
+  @@map("monitor_execucoes")
 }

@@ -10,6 +10,8 @@ import { nobreakadsConectado } from "@/lib/nobreakads-oauth";
 import { vincularNobreakAds } from "@/lib/actions/nobreakads";
 import { SugestaoCard } from "@/components/sugestao-card";
 import { FaixaBadge } from "@/components/auditoria-ui";
+import { LimitesMonitor } from "@/components/limites-monitor";
+import { carregarRegras, type Calibracao, type LimitesManuais } from "@/lib/monitor";
 import { selectSugestao } from "@/lib/gestor-ia";
 import { NoteForm } from "@/components/note-form";
 import { DeleteButton } from "@/components/delete-button";
@@ -42,7 +44,7 @@ export default async function ClienteDetailPage({
   searchParams,
 }: {
   params: { id: string };
-  searchParams: { meta?: string };
+  searchParams: { meta?: string; erroCal?: string; calOk?: string; limOk?: string };
 }) {
   const metaPeriodo: MetaPeriodo =
     searchParams.meta === "last_30d" || searchParams.meta === "last_7d"
@@ -75,7 +77,7 @@ export default async function ClienteDetailPage({
 
   if (!client) notFound();
 
-  const [nbConectado, sugestoes, auditorias] = await Promise.all([
+  const [nbConectado, sugestoes, auditorias, { regras: regrasMonitor }] = await Promise.all([
     nobreakadsConectado(),
     prisma.gestorSugestao
       .findMany({
@@ -92,6 +94,7 @@ export default async function ClienteDetailPage({
         select: { id: true, plataforma: true, notaGeral: true, cobertura: true, status: true, criadoEm: true },
       })
       .catch(() => []),
+    carregarRegras(),
   ]);
   // Última auditoria de cada plataforma.
   const ultimasAud = ["META", "GOOGLE"]
@@ -390,6 +393,19 @@ export default async function ClienteDetailPage({
               </ul>
             )}
           </section>
+
+          {/* Limites do monitor diário (calibrados por cliente) */}
+          {client.nobreakAdsClientId && (
+            <LimitesMonitor
+              clientId={client.id}
+              regras={regrasMonitor}
+              calibracao={(client.calibracao as Calibracao | null) ?? null}
+              calibradoEm={client.calibradoEm}
+              manuais={(client.limitesManuais as LimitesManuais | null) ?? null}
+              cpaAlvo={client.cpaAlvo == null ? null : Number(client.cpaAlvo)}
+              mensagem={searchParams?.erroCal ? `Não deu para calibrar: ${searchParams.erroCal}` : searchParams?.calOk ? "Calibração atualizada." : searchParams?.limOk ? "Ajustes salvos." : null}
+            />
+          )}
 
           {/* Vínculo com o NoBreakAds (só recorrentes) */}
           {nbConectado && client.categoria === "RECORRENTE" && (

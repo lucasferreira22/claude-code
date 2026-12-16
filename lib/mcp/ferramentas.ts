@@ -5,7 +5,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { zodToJsonSchema } from "zod-to-json-schema";
-import type { Categoria, PaymentStatus, Prisma, TipoContato } from "@prisma/client";
+import { Prisma, type Categoria, type PaymentStatus, type TipoContato } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   num,
@@ -36,6 +36,16 @@ import {
   TIPOS_ITEM,
   TIPOS_PROPOSTA,
 } from "@/lib/playbook";
+import {
+  calibrarCliente,
+  CAMPOS_MANUAIS,
+  carregarRegras,
+  limitesEfetivos,
+  PREFIXO_ALERTA,
+  rodarDiario,
+  type Calibracao,
+  type LimitesManuais,
+} from "@/lib/monitor";
 import { placar, processarReleituras, rotuloRecomendacao, VEREDITO_LABEL, type Leitura } from "@/lib/intervencoes";
 import {
   carregarCatalogo,
@@ -1393,6 +1403,90 @@ export const FERRAMENTAS: Ferramenta[] = [
       await prisma.gestorNota.delete({ where: { id: a.nota_id } });
       revalidar("/gestor-ia");
       return { ok: true };
+    },
+  },
+  {
+    nome: "monitor",
+    titulo: "Monitor diário e limites",
+    descricao:
+      "Monitor diário de campanhas. acao=alertas lista os alertas ativos (CPA acima do alvo, gasto sem conversão, frequência, queda de CTR, parou de entregar, saldo). acao=rodar roda a rotina agora. acao=limites mostra os limites de um cliente e de onde vêm (padrão da skill, calibrado pelo histórico ou manual). acao=ajustar grava limites manuais (null volta ao automático). acao=recalibrar recalcula pelo histórico de 8 semanas.",
+    entrada: z.object({
+      acao: z.enum(["alertas", "rodar", "limites", "ajustar", "recalibrar"]),
+      cliente: z.string().optional(),
+      ajustes: z
+        .object(Object.fromEntries(Object.keys(CAMPOS_MANUAIS).map((k) => [k, z.number().positive().nullable().optional()])) as Record<keyof typeof CAMPOS_MANUAIS, z.ZodOptional<z.ZodNullable<z.ZodNumber>>>)
+        .optional()
+        .describe("Para ajustar: cpa_limiar_pct, cpa_critico_pct, freq_atencao, freq_critico, ctr_queda_pct, ctr_critico_pct"),
+    }),
+    async executar(a, ctx) {
+      if (a.acao === "alertas") {
+        const where: Prisma.GestorSugestaoWhereInput = { status: "PENDENTE", controleId: { startsWith: PREFIXO_ALERTA } };
+        if (a.cliente) where.clientId = (await acharCliente(a.cliente)).id;
+        const xs = await prisma.gestorSugestao.findMany({ where, orderBy: [{ prioridade: "asc" }, { criadoEm: "desc" }], take: 200 });
+        const exec = await prisma.monitorExecucao.findFirst({ orderBy: { dia: "desc" } });
+        return {
+          ultimaRodada: exec ? { dia: exec.dia, concluida: Boolean(exec.concluidoEm), clientes: exec.clientes, processados: exec.processados } : null,
+          quantidade: xs.length,
+          alertas: xs.map((x) => ({
+            sugestaoId: x.id,
+            cliente: x.clienteNome,
+            prioridade: x.prioridade === "ALTA" ? "P1 (crítico)" : "P2 (atenção)",
+            regra: x.controleId?.split(":")[1],
+            titulo: x.titulo.replace(/^\[Monitor\]\s*/, ""),
+            detalhe: x.detalhe,
+          })),
+          tela: url(ctx, "/gestor-ia/monitor"),
+        };
+      }
+      if (a.acao === "rodar") {
+        const r = await rodarDiario({ tempoMaxMs: 50_000 });
+        revalidar("/gestor-ia/monitor", "/gestor-ia");
+        return {
+          concluido: !r.continuar,
+          processados: r.exec.processados,
+          clientes: r.exec.clientes,
+          alertasAtivos: r.exec.alertas,
+          aviso: r.continuar ? "Parcial: chame de novo para continuar." : r.exec.concluidoEm ? "Rotina de hoje concluída." : undefined,
+        };
+      }
+      if (!a.cliente) throw new ErroFerramenta("Informe o cliente.");
+      const { id } = await acharCliente(a.cliente);
+      if (a.acao === "recalibrar") {
+        const cal = await calibrarCliente(id);
+        revalidar(`/clientes/${id}`);
+        return { ok: true, calibracao: cal };
+      }
+      if (a.acao === "ajustar") {
+        const atual = await prisma.client.findUniqueOrThrow({ where: { id }, select: { limitesManuais: true } });
+        const novo: Record<string, number> = { ...((atual.limitesManuais as LimitesManuais | null) ?? {}) };
+        for (const [k, v] of Object.entries(a.ajustes ?? {})) {
+          if (v == null) delete novo[k];
+          else novo[k] = v as number;
+        }
+        await prisma.client.update({
+          where: { id },
+          data: { limitesManuais: Object.keys(novo).length ? (novo as Prisma.InputJsonValue) : Prisma.DbNull },
+        });
+        revalidar(`/clientes/${id}`);
+      }
+      const c = await prisma.client.findUniqueOrThrow({
+        where: { id },
+        select: { nomeRazaoSocial: true, cpaAlvo: true, calibracao: true, calibradoEm: true, limitesManuais: true },
+      });
+      const { regras } = await carregarRegras();
+      const cal = c.calibracao as Calibracao | null;
+      return {
+        cliente: c.nomeRazaoSocial,
+        calibradoEm: dia(c.calibradoEm),
+        manuais: c.limitesManuais,
+        porPlataforma: Object.fromEntries(
+          (["META", "GOOGLE"] as const).map((p) => [
+            p,
+            { calibracao: cal?.[p] ?? null, efetivos: limitesEfetivos(regras, cal?.[p], c.limitesManuais as LimitesManuais | null, c.cpaAlvo == null ? null : Number(c.cpaAlvo)) },
+          ])
+        ),
+        tela: url(ctx, `/clientes/${id}#limites`),
+      };
     },
   },
   {
