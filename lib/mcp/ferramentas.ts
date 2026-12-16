@@ -36,7 +36,6 @@ import {
   TIPOS_ITEM,
   TIPOS_PROPOSTA,
 } from "@/lib/playbook";
-import { placar, processarReleituras, rotuloRecomendacao, VEREDITO_LABEL, type Leitura } from "@/lib/intervencoes";
 import {
   calibrarCliente,
   CAMPOS_MANUAIS,
