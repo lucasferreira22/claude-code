@@ -1,5 +1,6 @@
 // Aplicar a ação de uma sugestão do Gestor IA (prévia → confirmação). Usado
 // pelo botão "Aplicar" do CRM e pelo conector do CRM no Claude.
+import { registrarIntervencao } from "@/lib/intervencoes";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@prisma/client";
 import { acaoSchema } from "@/lib/gestor-ia";
@@ -120,6 +121,8 @@ export async function confirmarAcaoSugestao(id: string, userId: string): Promise
         },
       });
       await nota(c.s.clientId, `Aplicado pelo CRM: ${titulo}. ${r.resumo}`);
+      // Agenda a releitura D+3/D+7 (ciclo de aprendizado).
+      await registrarIntervencao(id);
     } else {
       await prisma.gestorSugestao.update({
         where: { id },

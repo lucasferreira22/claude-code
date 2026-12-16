@@ -246,6 +246,7 @@ export const selectSugestao = {
   execucao: true,
   aplicadaEm: true,
   auditoriaId: true,
+  intervencao: { select: { veredito: true, status: true, d3: true } },
   notas: {
     orderBy: { criadoEm: "asc" },
     select: { id: true, texto: true, geral: true, criadoEm: true, autor: { select: { nome: true } } },
