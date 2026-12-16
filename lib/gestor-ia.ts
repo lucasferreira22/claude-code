@@ -200,9 +200,10 @@ export async function registrarAnalise(dados: AnaliseEntrada) {
   });
 
   const analise = await prisma.$transaction(async (tx) => {
-    // Só as da análise diária: as de auditoria valem até a próxima auditoria.
+    // Só as da análise diária: as de auditoria e os alertas do monitor
+    // (que têm controleId) são atualizados pelas próprias rotinas.
     await tx.gestorSugestao.updateMany({
-      where: { status: "PENDENTE", auditoriaId: null },
+      where: { status: "PENDENTE", auditoriaId: null, controleId: null },
       data: { status: "SUBSTITUIDA" },
     });
     const a = await tx.gestorAnalise.create({
