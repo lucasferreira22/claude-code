@@ -62,6 +62,22 @@ import {
   STATUS_LABEL,
 } from "@/lib/auditoria";
 
+import {
+  ErroDocumento,
+  ROTULO_DOCUMENTO,
+  ROTULO_STATUS_DOC,
+  TIPOS_DOCUMENTO,
+  arquivoSchema,
+  carregarPerfil,
+  concluirDocumento,
+  contextoDocumento,
+  criarBriefing,
+  definirPastaCliente,
+  linkPastaDrive,
+  pedirDocumento,
+  perfilKit,
+} from "@/lib/documentos";
+
 export type Contexto = { userId: string; userNome: string; origem: string };
 
 export class ErroFerramenta extends Error {}
@@ -1821,6 +1837,122 @@ export const FERRAMENTAS: Ferramenta[] = [
     },
   },
   {
+    nome: "documento_pedir",
+    titulo: "Documentos: pedir",
+    descricao:
+      "Coloca na fila a geração de um documento do cliente (briefing, plano de mídia, proposta, contrato, apresentação mensal). A tarefa agendada gera seguindo a skill atual do playbook e salva na pasta do cliente no Drive. Um pedido aberto por cliente e tipo (repetir só acrescenta as observações).",
+    entrada: z.object({
+      cliente: z.string(),
+      tipo: z.enum(TIPOS_DOCUMENTO),
+      observacoes: z.string().max(2000).optional().describe("O que considerar: mês, valor, verba, formato etc."),
+    }),
+    async executar(a, ctx) {
+      const { id } = await acharCliente(a.cliente);
+      const d = await pedirDocumento({ clientId: id, tipo: a.tipo, observacoes: a.observacoes, userId: ctx.userId });
+      revalidar(`/clientes/${id}`, "/gestor-ia/documentos");
+      return { id: d.id, tipo: ROTULO_DOCUMENTO[d.tipo], status: ROTULO_STATUS_DOC[d.status], url: url(ctx, `/clientes/${id}#documentos`) };
+    },
+  },
+  {
+    nome: "documentos_listar",
+    titulo: "Documentos: listar",
+    descricao:
+      "Documentos dos clientes (na fila, gerando, prontos com links do Drive, erro). Com documento_id, traz o contexto completo para gerar: dados e metas do cliente, briefing respondido, documentos anteriores, perfil da agência e a skill do playbook a seguir.",
+    somenteLeitura: true,
+    entrada: z.object({
+      cliente: z.string().optional(),
+      status: z.enum(["PEDIDO", "GERANDO", "PRONTO", "ERRO", "CANCELADO"]).optional(),
+      documento_id: z.string().optional(),
+    }),
+    async executar(a, ctx) {
+      if (a.documento_id) return contextoDocumento(a.documento_id);
+      const clientId = a.cliente ? (await acharCliente(a.cliente)).id : undefined;
+      const docs = await prisma.documento.findMany({
+        where: { ...(clientId ? { clientId } : {}), ...(a.status ? { status: a.status } : {}) },
+        orderBy: { criadoEm: "desc" },
+        take: 50,
+        include: { client: { select: { id: true, nomeRazaoSocial: true } } },
+      });
+      return {
+        documentos: docs.map((d) => ({
+          id: d.id,
+          cliente: d.client.nomeRazaoSocial,
+          tipo: d.tipo,
+          rotulo: ROTULO_DOCUMENTO[d.tipo],
+          status: d.status,
+          titulo: d.titulo,
+          arquivos: d.arquivos,
+          observacoes: d.observacoes,
+          erro: d.erro,
+          criadoEm: d.criadoEm,
+          geradoEm: d.geradoEm,
+        })),
+        url: url(ctx, "/gestor-ia/documentos"),
+      };
+    },
+  },
+  {
+    nome: "documento_concluir",
+    titulo: "Documentos: registrar arquivo gerado",
+    descricao:
+      "Registra no CRM um documento gerado (depois de salvar os arquivos na pasta do cliente no Drive): título, links dos arquivos, resumo e versão da skill usada. Use o id de documento_pedir.",
+    entrada: z.object({
+      documento_id: z.string(),
+      titulo: z.string().min(1).max(200),
+      arquivos: z.array(arquivoSchema).min(1).max(10),
+      resumo: z.string().max(4000).optional(),
+      skill_versao: z.number().int().positive().optional(),
+    }),
+    async executar(a) {
+      const r = await concluirDocumento(a.documento_id, {
+        titulo: a.titulo,
+        arquivos: a.arquivos,
+        resumo: a.resumo,
+        skillVersao: a.skill_versao,
+      });
+      revalidar("/gestor-ia/documentos");
+      return r;
+    },
+  },
+  {
+    nome: "briefing_link",
+    titulo: "Briefing: link para o cliente responder",
+    descricao:
+      "Cria (ou devolve, se já existir um aberto) o link público do briefing para o cliente responder. As respostas preenchem ticket e margem no cadastro e pedem o resumo em PDF automaticamente.",
+    entrada: z.object({ cliente: z.string() }),
+    async executar(a, ctx) {
+      const { id } = await acharCliente(a.cliente);
+      const aberto =
+        (await prisma.briefing.findFirst({ where: { clientId: id, status: "ENVIADO" }, orderBy: { criadoEm: "desc" } })) ??
+        (await criarBriefing(id));
+      revalidar(`/clientes/${id}`);
+      return { link: url(ctx, `/b/${aberto.token}`), criadoEm: aberto.criadoEm, status: aberto.status };
+    },
+  },
+  {
+    nome: "agencia_perfil",
+    titulo: "Perfil da agência e pasta do cliente",
+    descricao:
+      "Sem argumentos: mostra o perfil da agência (marca dos documentos) no formato perfil-agencia.json e a pasta Clientes do Drive. Com cliente e pasta_drive (link ou id): define a pasta do cliente no Drive.",
+    entrada: z.object({ cliente: z.string().optional(), pasta_drive: z.string().max(300).optional() }),
+    async executar(a, ctx) {
+      if (a.cliente && a.pasta_drive !== undefined) {
+        const { id } = await acharCliente(a.cliente);
+        const pasta = await definirPastaCliente(id, a.pasta_drive);
+        revalidar(`/clientes/${id}`);
+        return { ok: true, pastaDriveId: pasta, link: pasta ? linkPastaDrive(pasta) : null };
+      }
+      const p = await carregarPerfil();
+      if (!p) return { perfil: null, aviso: "Perfil da agência não cadastrado.", url: url(ctx, "/perfil-agencia") };
+      return {
+        perfil: perfilKit(p),
+        temLogo: !!p.logo,
+        pastaClientesDriveId: p.pastaClientesDriveId,
+        url: url(ctx, "/perfil-agencia"),
+      };
+    },
+  },
+  {
     nome: "auditorias_listar",
     titulo: "Auditorias: histórico",
     descricao:
@@ -1926,7 +2058,8 @@ export async function chamarFerramenta(nome: string, args: unknown, ctx: Context
   try {
     return await f.executar(parsed.data, ctx);
   } catch (e) {
-    if (e instanceof ErroPlaybook || e instanceof ErroAuditoria) throw new ErroFerramenta(e.message);
+    if (e instanceof ErroPlaybook || e instanceof ErroAuditoria || e instanceof ErroDocumento)
+      throw new ErroFerramenta(e.message);
     throw e;
   }
 }

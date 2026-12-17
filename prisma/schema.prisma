@@ -15,11 +15,11 @@ datasource db {
 // Usuários (você + colaboradores). Fase 1: todos têm o mesmo nível de acesso.
 // ---------------------------------------------------------------------------
 model User {
-  id           String   @id @default(cuid())
-  nome         String
-  email        String   @unique
-  senhaHash    String
-  criadoEm     DateTime @default(now())
+  id        String   @id @default(cuid())
+  nome      String
+  email     String   @unique
+  senhaHash String
+  criadoEm  DateTime @default(now())
 
   // Clientes pelos quais este usuário é responsável interno
   clientesResponsavel Client[]              @relation("ResponsavelInterno")
@@ -33,6 +33,7 @@ model User {
   playbookVersoes     PlaybookVersao[]
   playbookPropostas   PlaybookProposta[]
   auditorias          Auditoria[]
+  documentosPedidos   Documento[]
 
   @@map("users")
 }
@@ -41,14 +42,14 @@ model User {
 // Agências parceiras (clientes B2B que terceirizam a gestão de tráfego)
 // ---------------------------------------------------------------------------
 model PartnerAgency {
-  id                 String   @id @default(cuid())
-  nome               String
-  contatoNome        String?
-  contatoEmail       String?
-  contatoTelefone    String?
-  observacoes        String?
-  criadoEm           DateTime @default(now())
-  atualizadoEm       DateTime @updatedAt
+  id              String   @id @default(cuid())
+  nome            String
+  contatoNome     String?
+  contatoEmail    String?
+  contatoTelefone String?
+  observacoes     String?
+  criadoEm        DateTime @default(now())
+  atualizadoEm    DateTime @updatedAt
 
   clientes Client[]
 
@@ -97,14 +98,14 @@ enum Recorrencia {
 // Clientes — núcleo do sistema
 // ---------------------------------------------------------------------------
 model Client {
-  id              String       @id @default(cuid())
+  id              String  @id @default(cuid())
   nomeRazaoSocial String
   cnpj            String?
   nicho           String?
   cidade          String?
   estado          String?
 
-  tipoRelacao TipoRelacao
+  tipoRelacao     TipoRelacao
   // Preenchido apenas quando tipoRelacao = PARCERIA
   partnerAgency   PartnerAgency? @relation(fields: [partnerAgencyId], references: [id], onDelete: SetNull)
   partnerAgencyId String?
@@ -115,9 +116,9 @@ model Client {
 
   // Etapa do funil comercial (coluna do Kanban). Dinâmica: gerenciável pelo
   // usuário via tabela pipeline_stages.
-  stage             PipelineStage? @relation(fields: [stageId], references: [id], onDelete: SetNull)
-  stageId           String?
-  categoria         Categoria    @default(RECORRENTE)
+  stage              PipelineStage? @relation(fields: [stageId], references: [id], onDelete: SetNull)
+  stageId            String?
+  categoria          Categoria      @default(RECORRENTE)
   dataInicioContrato DateTime?
   dataFimContrato    DateTime?
 
@@ -144,29 +145,33 @@ model Client {
 
   // Metas de tráfego (usadas pelo Gestor IA, auditorias e monitor).
   // tipoConta: ECOMMERCE, LEADS, WHATSAPP ou OUTRO.
-  tipoConta   String?
-  cpaAlvo     Decimal? @db.Decimal(12, 2)
-  roasAlvo    Decimal? @db.Decimal(8, 2)
-  ticketMedio Decimal? @db.Decimal(12, 2)
-  margemPct   Decimal? @db.Decimal(5, 2)
-  auditorias  Auditoria[]
-  intervencoes Intervencao[]
+  tipoConta      String?
+  cpaAlvo        Decimal?      @db.Decimal(12, 2)
+  roasAlvo       Decimal?      @db.Decimal(8, 2)
+  ticketMedio    Decimal?      @db.Decimal(12, 2)
+  margemPct      Decimal?      @db.Decimal(5, 2)
+  auditorias     Auditoria[]
+  intervencoes   Intervencao[]
   // Calibração do monitor (por plataforma, a partir do histórico da conta)
   // e ajustes manuais dos limites, que valem por cima de tudo.
-  calibracao      Json?
-  calibradoEm     DateTime?
-  limitesManuais  Json?
+  calibracao     Json?
+  calibradoEm    DateTime?
+  limitesManuais Json?
+  // Pasta do cliente no Google Drive (id), onde os documentos são salvos.
+  pastaDriveId   String?
+  documentos     Documento[]
+  briefings      Briefing[]
 
   observacoes String?
 
   criadoEm     DateTime @default(now())
   atualizadoEm DateTime @updatedAt
 
-  servicos        ClientService[]
-  contatos        ClientContact[]
-  notas           ClientNote[]
-  statusHistory   ClientStatusHistory[]
-  pagamentos      Payment[]
+  servicos         ClientService[]
+  contatos         ClientContact[]
+  notas            ClientNote[]
+  statusHistory    ClientStatusHistory[]
+  pagamentos       Payment[]
   cobrancasAvulsas CustomCharge[]
   sugestoesGestor  GestorSugestao[]
 
@@ -182,16 +187,16 @@ model Client {
 // usuário. `contaComoAtivo` marca quais etapas representam clientes ativos
 // para efeito de faturamento no Financeiro/Painel.
 model PipelineStage {
-  id            String   @id @default(cuid())
-  nome          String
-  ordem         Int      @default(0)
-  cor           String?  // hex (#rrggbb) para badges e gráfico
-  contaComoAtivo Boolean @default(false)
+  id              String   @id @default(cuid())
+  nome            String
+  ordem           Int      @default(0)
+  cor             String? // hex (#rrggbb) para badges e gráfico
+  contaComoAtivo  Boolean  @default(false)
   // Mover um cliente recorrente para esta etapa desativa o cliente no
   // NoBreakAds (e sair dela reativa). Semeado como true só em "Pausado".
-  pausaNobreakAds Boolean @default(false)
-  criadoEm      DateTime @default(now())
-  atualizadoEm  DateTime @updatedAt
+  pausaNobreakAds Boolean  @default(false)
+  criadoEm        DateTime @default(now())
+  atualizadoEm    DateTime @updatedAt
 
   clientes Client[]
 
@@ -203,7 +208,7 @@ model Payment {
   id           String        @id @default(cuid())
   client       Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
   clientId     String
-  competencia  String        // "AAAA-MM" (ex: "2026-06")
+  competencia  String // "AAAA-MM" (ex: "2026-06")
   valor        Decimal       @db.Decimal(12, 2)
   // Quanto já foi recebido. Menor que `valor` = pagamento parcial.
   valorPago    Decimal?      @db.Decimal(12, 2)
@@ -226,12 +231,12 @@ model Payment {
 
 // Aba/categoria de cobrança avulsa, com nome personalizado pelo usuário.
 model ChargeCategory {
-  id           String         @id @default(cuid())
+  id           String   @id @default(cuid())
   nome         String
-  ordem        Int            @default(0)
-  ativo        Boolean        @default(true)
-  criadoEm     DateTime       @default(now())
-  atualizadoEm DateTime       @updatedAt
+  ordem        Int      @default(0)
+  ativo        Boolean  @default(true)
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
 
   cobrancas CustomCharge[]
 
@@ -271,7 +276,7 @@ model CustomChargePayment {
   id           String        @id @default(cuid())
   charge       CustomCharge  @relation(fields: [chargeId], references: [id], onDelete: Cascade)
   chargeId     String
-  competencia  String        // "AAAA-MM"
+  competencia  String // "AAAA-MM"
   // Quanto já foi recebido. Menor que o valor da cobrança = parcial.
   valorPago    Decimal?      @db.Decimal(12, 2)
   status       PaymentStatus @default(PENDENTE)
@@ -328,15 +333,15 @@ model ClientContact {
 
 // Linha do tempo de mudanças de status
 model ClientStatusHistory {
-  id             String   @id @default(cuid())
-  client         Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  clientId       String
+  id            String   @id @default(cuid())
+  client        Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  clientId      String
   // Nome da etapa (texto), pois as etapas agora são dinâmicas.
-  etapaAnterior  String?
-  etapaNova      String
-  alteradoPor    User?    @relation(fields: [alteradoPorId], references: [id], onDelete: SetNull)
-  alteradoPorId  String?
-  dataMudanca    DateTime @default(now())
+  etapaAnterior String?
+  etapaNova     String
+  alteradoPor   User?    @relation(fields: [alteradoPorId], references: [id], onDelete: SetNull)
+  alteradoPorId String?
+  dataMudanca   DateTime @default(now())
 
   @@index([clientId])
   @@map("client_status_history")
@@ -344,13 +349,13 @@ model ClientStatusHistory {
 
 // Diário de interações datadas com o cliente
 model ClientNote {
-  id        String   @id @default(cuid())
-  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  clientId  String
-  autor     User?    @relation(fields: [autorId], references: [id], onDelete: SetNull)
-  autorId   String?
-  conteudo  String
-  criadoEm  DateTime @default(now())
+  id       String   @id @default(cuid())
+  client   Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  clientId String
+  autor    User?    @relation(fields: [autorId], references: [id], onDelete: SetNull)
+  autorId  String?
+  conteudo String
+  criadoEm DateTime @default(now())
 
   @@index([clientId])
   @@map("client_notes")
@@ -364,10 +369,10 @@ model Integracao {
   // Endpoints descobertos (authorization/token/registration, resource, scopes)
   metadados      Json?
   clientId       String?
-  clientSecret   String?   // criptografado
+  clientSecret   String? // criptografado
   redirectUri    String?
-  accessToken    String?   // criptografado
-  refreshToken   String?   // criptografado
+  accessToken    String? // criptografado
+  refreshToken   String? // criptografado
   expiraEm       DateTime?
   conectadoEm    DateTime?
   conectadoPorId String?
@@ -421,9 +426,9 @@ model GestorSugestao {
   client         Client?            @relation(fields: [clientId], references: [id], onDelete: SetNull)
   clientId       String?
   clienteNome    String
-  plataforma     String             // META | GOOGLE | GERAL
+  plataforma     String // META | GOOGLE | GERAL
   prioridade     PrioridadeSugestao @default(MEDIA)
-  categoria      String             // CRIATIVO | CAMPANHA | TERMOS | ORCAMENTO | ALERTA | PARADO | OUTRO
+  categoria      String // CRIATIVO | CAMPANHA | TERMOS | ORCAMENTO | ALERTA | PARADO | OUTRO
   titulo         String
   detalhe        String?
   status         StatusSugestao     @default(PENDENTE)
@@ -566,48 +571,48 @@ model PlaybookItem {
 }
 
 model PlaybookVersao {
-  id       String       @id @default(cuid())
-  item     PlaybookItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
-  itemId   String
-  numero   Int
+  id          String       @id @default(cuid())
+  item        PlaybookItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  itemId      String
+  numero      Int
   // Texto principal (SKILL.md, regra, rotina) e demais arquivos { caminho: texto }.
-  conteudo String
-  arquivos Json         @default("{}")
-  hash     String
-  motivo   String?
-  fontes   String[]
-  autor    String
-  autorUser   User?     @relation(fields: [autorUserId], references: [id], onDelete: SetNull)
+  conteudo    String
+  arquivos    Json         @default("{}")
+  hash        String
+  motivo      String?
+  fontes      String[]
+  autor       String
+  autorUser   User?        @relation(fields: [autorUserId], references: [id], onDelete: SetNull)
   autorUserId String?
-  criadoEm DateTime     @default(now())
+  criadoEm    DateTime     @default(now())
 
   @@unique([itemId, numero])
   @@map("playbook_versoes")
 }
 
 model PlaybookProposta {
-  id          String        @id @default(cuid())
-  item        PlaybookItem? @relation(fields: [itemId], references: [id], onDelete: Cascade)
-  itemId      String?
+  id             String        @id @default(cuid())
+  item           PlaybookItem? @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  itemId         String?
   // ALTERAR, CRIAR, ARQUIVAR ou REVALIDAR
-  tipo        String
-  resumo      String
-  motivo      String
-  fontes      String[]
-  conteudo    String?
+  tipo           String
+  resumo         String
+  motivo         String
+  fontes         String[]
+  conteudo       String?
   // Arquivos alterados { caminho: texto | null (remover) }
-  arquivos    Json?
+  arquivos       Json?
   // Para CRIAR: { slug, tipo, categoria, titulo, descricao }
-  dadosItem   Json?
+  dadosItem      Json?
   // Versão do item quando a proposta foi feita (para avisar se ficou velha)
-  baseVersao  Int?
-  propostoPor String
-  status      String        @default("PENDENTE")
-  comentario  String?
-  resolvidoEm DateTime?
-  resolvidoPor   User?      @relation(fields: [resolvidoPorId], references: [id], onDelete: SetNull)
+  baseVersao     Int?
+  propostoPor    String
+  status         String        @default("PENDENTE")
+  comentario     String?
+  resolvidoEm    DateTime?
+  resolvidoPor   User?         @relation(fields: [resolvidoPorId], references: [id], onDelete: SetNull)
   resolvidoPorId String?
-  criadoEm    DateTime      @default(now())
+  criadoEm       DateTime      @default(now())
 
   @@index([status])
   @@map("playbook_propostas")
@@ -620,7 +625,7 @@ model Auditoria {
   id          String   @id @default(cuid())
   client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
   clientId    String
-  plataforma  String   // META | GOOGLE
+  plataforma  String // META | GOOGLE
   periodo     String?
   skillSlug   String
   skillVersao Int
@@ -648,29 +653,29 @@ model Auditoria {
 // dias depois da mudança contra uma janela igual antes. O veredito é
 // calculado em código e alimenta o placar das recomendações.
 model Intervencao {
-  id          String         @id @default(cuid())
-  sugestao    GestorSugestao @relation(fields: [sugestaoId], references: [id], onDelete: Cascade)
-  sugestaoId  String         @unique
-  client      Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  clientId    String?
-  plataforma  String
-  tipoAcao    String
-  nivel       String
-  accountId   String
-  objetoIds   String[]
+  id           String         @id @default(cuid())
+  sugestao     GestorSugestao @relation(fields: [sugestaoId], references: [id], onDelete: Cascade)
+  sugestaoId   String         @unique
+  client       Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  clientId     String?
+  plataforma   String
+  tipoAcao     String
+  nivel        String
+  accountId    String
+  objetoIds    String[]
   // Onde o efeito é medido: { nivel, id, nome? } (conjunto, campanha ou conta)
-  escopo      Json?
-  aplicadaEm  DateTime
-  d3          Json?
-  d7          Json?
+  escopo       Json?
+  aplicadaEm   DateTime
+  d3           Json?
+  d7           Json?
   // Veredito final (o do D+7): MELHOROU, PIOROU, ESTAVEL ou INCONCLUSIVO
-  veredito    String?
+  veredito     String?
   // AGUARDANDO, CONCLUIDA ou ERRO
-  status      String         @default("AGUARDANDO")
-  erro        String?
-  tentativas  Int            @default(0)
-  criadoEm    DateTime       @default(now())
-  atualizadoEm DateTime      @updatedAt
+  status       String         @default("AGUARDANDO")
+  erro         String?
+  tentativas   Int            @default(0)
+  criadoEm     DateTime       @default(now())
+  atualizadoEm DateTime       @updatedAt
 
   @@index([status])
   @@index([clientId])
@@ -698,4 +703,100 @@ model MonitorExecucao {
   atualizadoEm DateTime  @updatedAt
 
   @@map("monitor_execucoes")
+}
+
+// ---------------------------------------------------------------------------
+// Documentos (etapa 5): perfil da agência, pedidos de documento gerados pela
+// tarefa agendada seguindo o playbook, e briefing respondido pelo cliente.
+// ---------------------------------------------------------------------------
+
+// Perfil único da agência (marca dos documentos). id fixo "agencia".
+model PerfilAgencia {
+  id                   String   @id @default("agencia")
+  nome                 String
+  corPrimaria          String   @default("#0066FF")
+  corSecundaria        String   @default("#0B0E1A")
+  fonte                String   @default("Inter")
+  site                 String?
+  email                String?
+  whatsapp             String?
+  instagram            String?
+  responsavelNome      String?
+  responsavelCargo     String?
+  cnpj                 String?
+  cidadeUf             String?
+  logo                 Bytes?
+  logoTipo             String?
+  // Pasta "Clientes" no Drive, onde ficam as pastas de cada cliente.
+  pastaClientesDriveId String?
+  atualizadoEm         DateTime @updatedAt
+
+  @@map("perfil_agencia")
+}
+
+enum TipoDocumento {
+  BRIEFING
+  PLANO_MIDIA
+  PROPOSTA
+  CONTRATO
+  APRESENTACAO
+}
+
+enum StatusDocumento {
+  PEDIDO
+  GERANDO
+  PRONTO
+  ERRO
+  CANCELADO
+}
+
+model Documento {
+  id          String          @id @default(cuid())
+  clientId    String
+  client      Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  tipo        TipoDocumento
+  status      StatusDocumento @default(PEDIDO)
+  // O que o usuário pediu (observações, período, formato...).
+  observacoes String?
+  briefingId  String?
+  pedidoPorId String?
+  pedidoPor   User?           @relation(fields: [pedidoPorId], references: [id], onDelete: SetNull)
+  // Preenchido ao concluir.
+  titulo      String?
+  arquivos    Json? // [{ nome, formato, driveId, url }]
+  resumo      String?
+  skillSlug   String?
+  skillVersao Int?
+  erro        String?
+  tentativas  Int             @default(0)
+  travadoAte  DateTime?
+  criadoEm    DateTime        @default(now())
+  geradoEm    DateTime?
+
+  @@index([status, criadoEm])
+  @@index([clientId, criadoEm])
+  @@map("documentos")
+}
+
+enum StatusBriefing {
+  ENVIADO
+  RESPONDIDO
+}
+
+model Briefing {
+  id           String         @id @default(cuid())
+  clientId     String
+  client       Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  // Segredo do link público (/b/<token>).
+  token        String         @unique
+  status       StatusBriefing @default(ENVIADO)
+  // Formulário usado (cópia da versão do playbook no momento do envio).
+  modelo       Json
+  modeloVersao Int
+  respostas    Json?
+  criadoEm     DateTime       @default(now())
+  respondidoEm DateTime?
+
+  @@index([clientId, criadoEm])
+  @@map("briefings")
 }

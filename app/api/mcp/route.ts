@@ -19,6 +19,7 @@ const INSTRUCOES = `CRM da Focus Digital (agência de tráfego pago): clientes, 
 - Quando um resultado, uma nota do usuário ou uma mudança das plataformas mostrar que algo do playbook está errado ou velho, proponha a correção com playbook_propor, citando fontes. Nunca aprove sem o OK do usuário.
 - Auditoria de conta (Meta/Google): auditoria_catalogo (checklist atual + metas do cliente) → leia a skill e o guia de evidências no playbook → levante os dados no NoBreakAds → avalie cada controle com evidência → auditoria_registrar. O CRM calcula as notas; não calcule de cabeça nem invente evidência (sem dado = unknown).
 - Metas do cliente (CPA alvo, ROAS alvo, ticket, margem, tipo de conta) ficam em cliente_detalhes; preencha com cliente_atualizar quando o usuário informar.
+- Documentos (briefing, plano de mídia, proposta, contrato, apresentação): documento_pedir põe na fila da tarefa agendada. Para gerar na hora: documento_pedir → documentos_listar com documento_id (contexto, perfil da agência e skill) → playbook_ler da skill e do motor de documentos → gere o arquivo → salve na pasta do cliente no Drive → documento_concluir com os links. Briefing do cliente: briefing_link.
 - Responda em português.`;
 
 type Req = { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };

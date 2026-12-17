@@ -111,6 +111,11 @@ function montarMenu(categorias: { id: string; nome: string }[]): Secao[] {
               ativo: (p) => p.startsWith("/gestor-ia/auditorias"),
             },
             {
+              href: "/gestor-ia/documentos",
+              label: "Documentos",
+              ativo: (p) => p.startsWith("/gestor-ia/documentos"),
+            },
+            {
               href: "/gestor-ia/playbook",
               label: "Playbook",
               ativo: (p) => p.startsWith("/gestor-ia/playbook"),
@@ -145,6 +150,7 @@ function montarMenu(categorias: { id: string; nome: string }[]): Secao[] {
           icone: I.admin,
           itens: [
             { href: "/servicos", label: "Serviços", ativo: comeca("/servicos") },
+            { href: "/perfil-agencia", label: "Perfil da agência", ativo: comeca("/perfil-agencia") },
             { href: "/integracoes", label: "Integrações", ativo: comeca("/integracoes") },
             { href: "/conta", label: "Minha conta", ativo: comeca("/conta") },
           ],
