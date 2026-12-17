@@ -27,6 +27,13 @@ const I = {
   gestor: (
     <path d="M12 3v2M12 19v2M5 12H3M21 12h-2M7.8 7.8 6.4 6.4M17.6 17.6l-1.4-1.4M7.8 16.2l-1.4 1.4M17.6 6.4l-1.4 1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z" />
   ),
+  campanhas: <path d="M3 20h18M6 16v-4M11 16V8M16 16v-6M20 16V5" />,
+  producao: (
+    <path d="M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5M15.5 9.5h.01" />
+  ),
+  conhecimento: (
+    <path d="M4 19V5a2 2 0 0 1 2-2h13v14H6a2 2 0 0 0-2 2Zm0 0a2 2 0 0 0 2 2h13v-4M8 7h7M8 10h5" />
+  ),
   admin: (
     <path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z" />
   ),
@@ -72,66 +79,55 @@ function montarMenu(categorias: { id: string; nome: string }[]): Secao[] {
       ],
     },
     {
-      titulo: "Gestão",
+      titulo: "Gestor IA",
       entradas: [
+        { tipo: "link", href: "/gestor-ia/agentes", label: "Agentes", icone: I.gestor, ativo: comeca("/gestor-ia/agentes") },
         {
           tipo: "grupo",
-          id: "gestor-ia",
-          label: "Gestor IA",
-          icone: I.gestor,
+          id: "ia-campanhas",
+          label: "Campanhas",
+          icone: I.campanhas,
           itens: [
             {
-              href: "/gestor-ia/agentes",
-              label: "Agentes",
-              ativo: (p) => p.startsWith("/gestor-ia/agentes"),
-            },
-            {
+              // Histórico fica como aba dentro de Sugestões.
               href: "/gestor-ia",
               label: "Sugestões",
-              ativo: (p, aba) => p === "/gestor-ia" && aba !== "historico" && aba !== "notas",
+              ativo: (p, aba) => p === "/gestor-ia" && aba !== "notas",
             },
-            {
-              href: "/gestor-ia?aba=historico",
-              label: "Histórico",
-              ativo: (p, aba) => p === "/gestor-ia" && aba === "historico",
-            },
+            { href: "/gestor-ia/monitor", label: "Monitor diário", ativo: comeca("/gestor-ia/monitor") },
+            { href: "/gestor-ia/resultados", label: "Resultados", ativo: comeca("/gestor-ia/resultados") },
+            { href: "/gestor-ia/auditorias", label: "Auditorias", ativo: comeca("/gestor-ia/auditorias") },
+          ],
+        },
+        {
+          tipo: "grupo",
+          id: "ia-producao",
+          label: "Produção",
+          icone: I.producao,
+          itens: [
+            { href: "/gestor-ia/criativos", label: "Criativos", ativo: comeca("/gestor-ia/criativos") },
+            { href: "/gestor-ia/documentos", label: "Documentos", ativo: comeca("/gestor-ia/documentos") },
+          ],
+        },
+        {
+          tipo: "grupo",
+          id: "ia-conhecimento",
+          label: "Conhecimento",
+          icone: I.conhecimento,
+          itens: [
+            { href: "/gestor-ia/playbook", label: "Playbook", ativo: comeca("/gestor-ia/playbook") },
             {
               href: "/gestor-ia?aba=notas",
-              label: "Notas",
+              label: "Notas do gestor",
               ativo: (p, aba) => p === "/gestor-ia" && aba === "notas",
-            },
-            {
-              href: "/gestor-ia/monitor",
-              label: "Monitor",
-              ativo: (p) => p.startsWith("/gestor-ia/monitor"),
-            },
-            {
-              href: "/gestor-ia/resultados",
-              label: "Resultados",
-              ativo: (p) => p.startsWith("/gestor-ia/resultados"),
-            },
-            {
-              href: "/gestor-ia/auditorias",
-              label: "Auditorias",
-              ativo: (p) => p.startsWith("/gestor-ia/auditorias"),
-            },
-            {
-              href: "/gestor-ia/criativos",
-              label: "Criativos",
-              ativo: (p) => p.startsWith("/gestor-ia/criativos"),
-            },
-            {
-              href: "/gestor-ia/documentos",
-              label: "Documentos",
-              ativo: (p) => p.startsWith("/gestor-ia/documentos"),
-            },
-            {
-              href: "/gestor-ia/playbook",
-              label: "Playbook",
-              ativo: (p) => p.startsWith("/gestor-ia/playbook"),
             },
           ],
         },
+      ],
+    },
+    {
+      titulo: "Gestão",
+      entradas: [
         {
           tipo: "grupo",
           id: "financeiro",
