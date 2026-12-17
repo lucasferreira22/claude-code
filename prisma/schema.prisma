@@ -34,6 +34,7 @@ model User {
   playbookPropostas   PlaybookProposta[]
   auditorias          Auditoria[]
   documentosPedidos   Documento[]
+  criativosPedidos    PedidoCriativo[]
 
   @@map("users")
 }
@@ -174,6 +175,7 @@ model Client {
   pagamentos       Payment[]
   cobrancasAvulsas CustomCharge[]
   sugestoesGestor  GestorSugestao[]
+  PedidoCriativo   PedidoCriativo[]
 
   @@index([tipoRelacao])
   @@index([stageId])
@@ -729,6 +731,10 @@ model PerfilAgencia {
   logoTipo             String?
   // Pasta "Clientes" no Drive, onde ficam as pastas de cada cliente.
   pastaClientesDriveId String?
+  // Agente Criativos: teto de créditos do Kairogen por mês e se o Gestor IA
+  // e o Monitor podem pedir criativos sozinhos.
+  criativosTetoMensal  Int      @default(200)
+  criativosAutomaticos Boolean  @default(true)
   atualizadoEm         DateTime @updatedAt
 
   @@map("perfil_agencia")
@@ -815,4 +821,59 @@ model PlaybookRevisao {
   concluidaEm DateTime?
 
   @@map("playbook_revisoes")
+}
+
+// ---------------------------------------------------------------------------
+// Agente Criativos: pedidos de imagens e vídeos de anúncio. A tarefa agendada
+// gera (Kairogen para imagem, HyperFrames para vídeo), o dono aprova, pede
+// ajuste ou reprova (as notas ensinam o agente) e, aprovado, sobe PAUSADO.
+// ---------------------------------------------------------------------------
+
+enum StatusCriativo {
+  PEDIDO
+  GERANDO
+  PARA_APROVAR
+  AJUSTE
+  APROVADO
+  PUBLICADO
+  REPROVADO
+  ERRO
+  CANCELADO
+}
+
+model PedidoCriativo {
+  id           String         @id @default(cuid())
+  clientId     String
+  client       Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  // MANUAL (dono), GESTOR (sugestão de criativo novo) ou MONITOR (alerta de cansaço)
+  origem       String         @default("MANUAL")
+  sugestaoId   String?
+  formato      String // IMAGEM | VIDEO | CARROSSEL
+  quantidade   Int            @default(3)
+  objetivo     String?
+  observacoes  String?
+  referencias  String[]
+  status       StatusCriativo @default(PEDIDO)
+  pedidoPorId  String?
+  pedidoPor    User?          @relation(fields: [pedidoPorId], references: [id], onDelete: SetNull)
+  // Entregues pelo agente.
+  conceito     String?
+  entregas     Json? // [{ id, tipo, nome, driveId, url, formato, gancho, texto, titulo, aprovada }]
+  creditos     Int            @default(0)
+  // Aprovação e publicação.
+  notaDono     String?
+  historico    Json? // [{ em, acao, nota, por }]
+  conjuntoAlvo String? // id ou nome do conjunto onde subir (pausado)
+  publicacao   Json?
+  erro         String?
+  tentativas   Int            @default(0)
+  travadoAte   DateTime?
+  criadoEm     DateTime       @default(now())
+  entregueEm   DateTime?
+  resolvidoEm  DateTime?
+  publicadoEm  DateTime?
+
+  @@index([status, criadoEm])
+  @@index([clientId, criadoEm])
+  @@map("criativos")
 }

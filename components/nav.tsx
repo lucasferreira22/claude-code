@@ -116,6 +116,11 @@ function montarMenu(categorias: { id: string; nome: string }[]): Secao[] {
               ativo: (p) => p.startsWith("/gestor-ia/auditorias"),
             },
             {
+              href: "/gestor-ia/criativos",
+              label: "Criativos",
+              ativo: (p) => p.startsWith("/gestor-ia/criativos"),
+            },
+            {
               href: "/gestor-ia/documentos",
               label: "Documentos",
               ativo: (p) => p.startsWith("/gestor-ia/documentos"),

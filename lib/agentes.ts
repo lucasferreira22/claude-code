@@ -2,12 +2,15 @@
 // o que faz, onde roda, quando roda e o que está fazendo agora (lido do banco).
 import { prisma } from "@/lib/prisma";
 import { ROTULO_DOCUMENTO } from "@/lib/documentos";
+import { ROTULO_FORMATO, orcamentoCriativos, type FormatoCriativo } from "@/lib/criativos";
 
 export type StatusAgente = "trabalhando" | "aguardando" | "atencao" | "em_breve";
 export type Agente = {
   id: string;
   nome: string;
+  curto?: string; // nome no gráfico, quando o completo é longo
   papel: string;
+  baseadoEm: string;
   descricao: string;
   onde: string;
   quando: string;
@@ -56,6 +59,7 @@ const AGENDA = {
   monitor: { tipo: "diario", h: 9, m: 0 } as Agenda,
   documentos: { tipo: "uteis", horas: [9, 15, 18], m: 47 } as Agenda,
   revisor: { tipo: "dias", dias: [2], h: 10, m: 23 } as Agenda,
+  criativos: { tipo: "uteis", horas: [9, 14, 18], m: 17 } as Agenda,
 };
 
 const diaSP = (d = new Date()) =>
@@ -88,6 +92,12 @@ export async function statusAgentes() {
     ultimoBriefing,
     revisao,
     propPend,
+    criGerando,
+    criAprovar,
+    criFila,
+    criErro,
+    criUltimo,
+    criOrc,
   ] = await Promise.all([
     prisma.gestorAnalise.findFirst({ orderBy: { rodadaEm: "desc" }, select: { rodadaEm: true, _count: { select: { sugestoes: true } } } }),
     prisma.gestorSugestao.count({ where: { status: "PENDENTE", NOT: { categoria: "ALERTA" } } }),
@@ -109,6 +119,12 @@ export async function statusAgentes() {
     prisma.briefing.findFirst({ where: { status: "RESPONDIDO" }, orderBy: { respondidoEm: "desc" }, select: { respondidoEm: true, client: { select: { nomeRazaoSocial: true } } } }),
     prisma.playbookRevisao.findFirst({ orderBy: { mes: "desc" } }),
     prisma.playbookProposta.count({ where: { status: "PENDENTE" } }),
+    prisma.pedidoCriativo.findFirst({ where: { status: "GERANDO", travadoAte: { gt: agora } }, select: { formato: true, client: { select: { nomeRazaoSocial: true } } } }),
+    prisma.pedidoCriativo.count({ where: { status: "PARA_APROVAR" } }),
+    prisma.pedidoCriativo.count({ where: { status: { in: ["PEDIDO", "GERANDO", "AJUSTE"] } } }),
+    prisma.pedidoCriativo.count({ where: { status: "ERRO" } }),
+    prisma.pedidoCriativo.findFirst({ where: { entregueEm: { not: null } }, orderBy: { entregueEm: "desc" }, select: { entregueEm: true, formato: true, client: { select: { nomeRazaoSocial: true } } } }),
+    orcamentoCriativos(),
   ]);
 
   const monitorRodando = !!exec && exec.dia === hoje && !exec.concluidoEm && !!exec.travadoAte && exec.travadoAte > agora;
@@ -117,6 +133,7 @@ export async function statusAgentes() {
   const agentes: Agente[] = [
     {
       id: "gestor",
+      baseadoEm: "Equipe de IA: agentes Gestor de Tráfego A/B (papel); rotina criada pela Focus",
       nome: "Gestor de Tráfego",
       papel: "Analisa campanhas e criativos e sugere otimizações",
       descricao:
@@ -137,6 +154,7 @@ export async function statusAgentes() {
     },
     {
       id: "monitor",
+      baseadoEm: "Tráfego PRO: skill Monitor diário",
       nome: "Monitor Diário",
       papel: "Vigia as contas todo dia e dispara alertas",
       descricao:
@@ -166,6 +184,7 @@ export async function statusAgentes() {
     },
     {
       id: "resultados",
+      baseadoEm: "Rotinas Validadas: Releitura D+3 e D+7; habilidade Aplicação com registro",
       nome: "Analista de Resultados",
       papel: "Relê cada ação aplicada em D+3 e D+7",
       descricao:
@@ -191,6 +210,7 @@ export async function statusAgentes() {
     },
     {
       id: "auditor",
+      baseadoEm: "Tráfego PRO: skills Auditoria Meta e Auditoria Google",
       nome: "Auditor de Contas",
       papel: "Audita Meta e Google pelo checklist do Playbook",
       descricao:
@@ -213,6 +233,7 @@ export async function statusAgentes() {
     },
     {
       id: "documentos",
+      baseadoEm: "Tráfego PRO: skills de briefing, plano de mídia, proposta, contrato, apresentação e motor de documentos",
       nome: "Produtor de Documentos",
       papel: "Gera briefing, plano de mídia, proposta, contrato e apresentação",
       descricao:
@@ -239,6 +260,7 @@ export async function statusAgentes() {
     },
     {
       id: "briefing",
+      baseadoEm: "Criado pela Focus, a partir da skill Briefing do cliente (Tráfego PRO)",
       nome: "Recepção de Briefing",
       papel: "Recebe o briefing que o cliente responde pelo link",
       descricao:
@@ -261,6 +283,7 @@ export async function statusAgentes() {
     },
     {
       id: "revisor",
+      baseadoEm: "Criado pela Focus (não existe no pacote), para o Playbook não ficar desatualizado",
       nome: "Revisor do Playbook",
       papel: "Mantém skills e regras atualizadas",
       descricao:
@@ -269,31 +292,70 @@ export async function statusAgentes() {
       quando: "Todo dia 2, às 10h23",
       proximaEm: iso(proximaExecucao(AGENDA.revisor, agora)),
       cor: "#14B8A6",
-      orbita: 3,
+      orbita: 2,
       status: propPend > 0 ? "atencao" : "aguardando",
       agora: propPend > 0 ? `${n(propPend)} proposta(s) esperando sua aprovação` : "Aguardando a próxima revisão",
       ultima: revisao?.concluidaEm ? { em: revisao.concluidaEm.toISOString(), texto: `Revisão ${revisao.mes}: ${n(revisao.propostas)} proposta(s)` } : null,
       numeros: [{ rotulo: "Propostas pendentes", valor: n(propPend) }],
       link: "/gestor-ia/playbook/propostas",
     },
+    {
+      id: "criativos",
+      nome: "Criativos",
+      baseadoEm: "Equipe de IA: Designer de Mídias, Motion e Crítico Criativo; Tráfego PRO: Criativos e ganchos, Copy de anúncio",
+      papel: "Cria imagens e vídeos de anúncio e sobe pausado depois da sua aprovação",
+      descricao:
+        "Lê os anúncios campeões e cansados no NoBreakAds, segue as skills de criação e as suas notas (sem estilo fixo), cria imagens no Kairogen e edita vídeos no HyperFrames a partir dos takes do Drive. Você aprova, pede ajuste ou reprova; aprovado, ele sobe o anúncio PAUSADO.",
+      onde: "Tarefa agendada do Claude",
+      quando: "Dias úteis, às 9h17, 14h17 e 18h17",
+      proximaEm: iso(proximaExecucao(AGENDA.criativos, agora)),
+      cor: "#E879F9",
+      orbita: 2,
+      status: criGerando ? "trabalhando" : criAprovar > 0 || criErro > 0 ? "atencao" : "aguardando",
+      agora: criGerando
+        ? `Criando ${ROTULO_FORMATO[criGerando.formato as FormatoCriativo]?.toLowerCase() ?? "criativo"} de ${criGerando.client.nomeRazaoSocial}`
+        : criAprovar > 0
+          ? `${n(criAprovar)} criativo(s) esperando sua aprovação`
+          : criErro > 0
+            ? `${n(criErro)} pedido(s) com erro`
+            : criFila > 0
+              ? `${n(criFila)} pedido(s) na fila`
+              : "Fila vazia",
+      ultima: criUltimo?.entregueEm
+        ? { em: criUltimo.entregueEm.toISOString(), texto: `${ROTULO_FORMATO[criUltimo.formato as FormatoCriativo] ?? criUltimo.formato} de ${criUltimo.client.nomeRazaoSocial}` }
+        : null,
+      numeros: [
+        { rotulo: "Para aprovar", valor: n(criAprovar) },
+        { rotulo: "Na fila", valor: n(criFila) },
+        { rotulo: "Créditos no mês", valor: `${n(criOrc.usado)} de ${n(criOrc.teto)}` },
+      ],
+      link: "/gestor-ia/criativos",
+    },
     ...(
       [
-        ["gerente", "Gerente Geral", "Boletim da manhã: alertas, fila, cobranças e o que precisa de decisão", "#F43F5E", 3],
-        ["cs", "Sucesso do Cliente", "Saúde 360 de cada cliente e risco de cancelamento", "#60A5FA", 3],
-        ["criativos", "Criativos", "Ganchos, copies e roteiros a partir dos anúncios campeões", "#E879F9", 2],
-        ["espiao", "Espião de Mercado", "Anúncios e ofertas dos concorrentes na Biblioteca de Anúncios", "#FB923C", 3],
+        ["gerente", "Gerente Geral", undefined, "Boletim da manhã: alertas, fila, cobranças e o que precisa de decisão", "Equipe de IA: agente Gerente Geral", "#F43F5E"],
+        ["cs", "Sucesso do Cliente", undefined, "Saúde 360 de cada cliente e risco de cancelamento", "Equipe de IA: agente CS Sucesso do Cliente", "#60A5FA"],
+        ["espiao", "Espião de Mercado", undefined, "Anúncios e ofertas dos concorrentes na Biblioteca de Anúncios", "Tráfego PRO: skill Espionagem de concorrentes", "#FB923C"],
+        ["atendimento", "Atendimento", undefined, "Responde e encaminha pedidos dos clientes pela linha de WhatsApp", "Equipe de IA: agente Atendimento", "#34D399"],
+        ["projetos", "Gestor de Projetos", "Projetos", "Fila do dia, prazos e rastreio de entregas por ID", "Equipe de IA: agente Gestor de Projetos", "#FBBF24"],
+        ["planejador", "Planejador de Contas", "Planejador", "Hipóteses, testes A/B e plano por cliente", "Equipe de IA: agente Planejador de Contas", "#818CF8"],
+        ["proativo", "Proativo", undefined, "Procura oportunidades na carteira e propõe ações antes de alguém pedir", "Equipe de IA: agente Proativo", "#F472B6"],
+        ["instagram", "Relacionamento Instagram", "Instagram", "Posts e comentários do Instagram dos clientes", "Equipe de IA: agente Relacionamento Instagram", "#C084FC"],
+        ["gestor_b", "Gestor de Tráfego B", "Gestor B", "Segunda carteira de tráfego (só se houver duas carteiras)", "Equipe de IA: agente Gestor de Tráfego B", "#FCA5A5"],
       ] as const
     ).map(
-      ([id, nome, papel, cor, orbita]): Agente => ({
+      ([id, nome, curto, papel, baseadoEm, cor]): Agente => ({
         id,
         nome,
+        curto,
         papel,
-        descricao: "Planejado. Entra na equipe nas próximas etapas.",
+        baseadoEm,
+        descricao: "Planejado. As instruções completas já estão no Playbook; entra na equipe nas próximas etapas.",
         onde: "—",
         quando: "Em breve",
         proximaEm: null,
         cor,
-        orbita,
+        orbita: 3,
         status: "em_breve",
         agora: "Em breve",
         ultima: null,
@@ -309,12 +371,13 @@ export async function statusAgentes() {
     orquestrador: {
       trabalhando: ativos.filter((a) => a.status === "trabalhando").length,
       ativos: ativos.length,
-      decisoes: sugPend + alertas + propPend + erros,
+      decisoes: sugPend + alertas + propPend + erros + criAprovar,
       resumo: [
         sugPend ? `${n(sugPend)} sugestão(ões)` : null,
         alertas ? `${n(alertas)} alerta(s)` : null,
         propPend ? `${n(propPend)} proposta(s) do Playbook` : null,
         erros ? `${n(erros)} documento(s) com erro` : null,
+        criAprovar ? `${n(criAprovar)} criativo(s) para aprovar` : null,
       ].filter(Boolean) as string[],
     },
     atualizadoEm: agora.toISOString(),

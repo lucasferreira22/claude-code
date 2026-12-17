@@ -13,6 +13,7 @@ import { SugestaoCard } from "@/components/sugestao-card";
 import { FaixaBadge } from "@/components/auditoria-ui";
 import { LimitesMonitor } from "@/components/limites-monitor";
 import { DocumentosCliente } from "@/components/documentos-cliente";
+import { CriativosCliente } from "@/components/criativos-cliente";
 import { carregarRegras, type Calibracao, type LimitesManuais } from "@/lib/monitor";
 import { selectSugestao } from "@/lib/gestor-ia";
 import { NoteForm } from "@/components/note-form";
@@ -46,7 +47,7 @@ export default async function ClienteDetailPage({
   searchParams,
 }: {
   params: { id: string };
-  searchParams: { meta?: string; erroCal?: string; calOk?: string; limOk?: string; nbOk?: string; nbErro?: string; docOk?: string; docErro?: string };
+  searchParams: { meta?: string; erroCal?: string; calOk?: string; limOk?: string; nbOk?: string; nbErro?: string; docOk?: string; docErro?: string; criOk?: string; criErro?: string };
 }) {
   const metaPeriodo: MetaPeriodo =
     searchParams.meta === "last_30d" || searchParams.meta === "last_7d"
@@ -494,6 +495,8 @@ export default async function ClienteDetailPage({
             ok={searchParams?.docOk}
             erro={searchParams?.docErro}
           />
+
+          <CriativosCliente clientId={client.id} ok={searchParams?.criOk} erro={searchParams?.criErro} />
 
           {/* Diário de interações */}
           <section className="card p-6">

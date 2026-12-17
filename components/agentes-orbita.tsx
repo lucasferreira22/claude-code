@@ -74,9 +74,9 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
   }, [router, trabalhando]);
 
   const W = 1000;
-  const H = celular ? 1260 : 820;
+  const H = celular ? 1400 : 820;
   const cx = W / 2;
-  const cy = celular ? 560 : 385;
+  const cy = celular ? 590 : 385;
   const orbitas: Record<1 | 2 | 3, [number, number]> = celular
     ? { 1: [195, 205], 2: [315, 335], 3: [425, 465] }
     : { 1: [205, 125], 2: [330, 210], 3: [445, 292] };
@@ -105,6 +105,42 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
     const meio = (texto.length * fonte * 0.56) / 2 + 8;
     return Math.min(W - meio, Math.max(meio, x));
   };
+
+  // Nomes: os ativos sempre aparecem; o de um "em breve" some se cruzaria
+  // outro nome ou outro agente (volta quando ele é selecionado).
+  const posAtual = new Map(dados.agentes.map((a) => [a.id, pos(a)]));
+  const ocultos = new Set<string>();
+  const emCima = new Set<string>();
+  {
+    type Caixa = { x0: number; y0: number; x1: number; y1: number };
+    const bate = (a: Caixa, b: Caixa) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    const nos: (Caixa & { id: string })[] = dados.agentes.map((a) => {
+      const p = posAtual.get(a.id)!;
+      const r = a.status === "em_breve" ? raio * 0.78 : raio;
+      return { id: a.id, x0: p.x - r, y0: p.y - r, x1: p.x + r, y1: p.y + r };
+    });
+    const centro: Caixa = { x0: cx - raioCentro, y0: cy - raioCentro, x1: cx + raioCentro, y1: cy + raioCentro };
+    const postos: Caixa[] = [];
+    const ordem = [...dados.agentes].sort((a, b) => Number(a.status === "em_breve") - Number(b.status === "em_breve"));
+    for (const a of ordem) {
+      const p = posAtual.get(a.id)!;
+      const r = a.status === "em_breve" ? raio * 0.78 : raio;
+      const texto = a.curto ?? a.nome;
+      const w = texto.length * fonte * 0.56;
+      const x = xRotulo(p.x, texto);
+      const alt = fonte * (a.status === "em_breve" ? 2.2 : 1.3) + 2;
+      const livre = (c: Caixa) =>
+        !postos.some((o) => bate(o, c)) && !bate(centro, c) && !nos.some((n) => n.id !== a.id && bate(n, c));
+      const abaixo: Caixa = { x0: x - w / 2, y0: p.y + r + 4, x1: x + w / 2, y1: p.y + r + 4 + alt };
+      const acima: Caixa = { x0: x - w / 2, y0: p.y - r - 6 - alt, x1: x + w / 2, y1: p.y - r - 6 };
+      if (livre(abaixo)) postos.push(abaixo);
+      else if (livre(acima)) {
+        postos.push(acima);
+        emCima.add(a.id);
+      } else if (a.status === "em_breve" && a.id !== sel) ocultos.add(a.id);
+      else postos.push(abaixo);
+    }
+  }
 
   const agenteSel = dados.agentes.find((a) => a.id === sel) ?? null;
   const emFoco = agenteSel ?? dados.agentes.find((a) => a.status === "trabalhando") ?? null;
@@ -176,9 +212,11 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
 
           {/* Agentes */}
           {dados.agentes.map((a) => {
-            const p = pos(a);
+            const p = posAtual.get(a.id)!;
             const breve = a.status === "em_breve";
+            const semNome = ocultos.has(a.id);
             const ativo = a.id === sel;
+            const r = breve ? raio * 0.78 : raio;
             return (
               <g
                 key={a.id}
@@ -191,21 +229,23 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
                 onClick={() => setSel(a.id)}
                 onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setSel(a.id)}
               >
-                <circle cx={p.x} cy={p.y} r={raio * 2} fill={a.cor} opacity={ativo ? 0.75 : 0.45} filter="url(#ag-blur)" />
+                <circle cx={p.x} cy={p.y} r={r * 2} fill={a.cor} opacity={ativo ? 0.75 : 0.45} filter="url(#ag-blur)" />
                 {a.status === "trabalhando" && (
-                  <circle cx={p.x} cy={p.y} r={raio} fill="none" stroke={a.cor} strokeWidth="2" className="ag-pulso" />
+                  <circle cx={p.x} cy={p.y} r={r} fill="none" stroke={a.cor} strokeWidth="2" className="ag-pulso" />
                 )}
-                <circle cx={p.x} cy={p.y} r={raio} fill="url(#ag-esfera)" />
-                <circle cx={p.x} cy={p.y} r={raio} fill="url(#ag-pontos)" mask="url(#ag-mascara)" opacity="0.85" />
-                <circle className="ag-anel" cx={p.x} cy={p.y} r={raio} fill="none" stroke={ativo ? "#fff" : a.cor} strokeOpacity={ativo ? 0.95 : 0.55} strokeWidth={ativo ? 2.5 : 1.4} />
+                <circle cx={p.x} cy={p.y} r={r} fill="url(#ag-esfera)" />
+                <circle cx={p.x} cy={p.y} r={r} fill="url(#ag-pontos)" mask="url(#ag-mascara)" opacity="0.85" />
+                <circle className="ag-anel" cx={p.x} cy={p.y} r={r} fill="none" stroke={ativo ? "#fff" : a.cor} strokeOpacity={ativo ? 0.95 : 0.55} strokeWidth={ativo ? 2.5 : 1.4} />
                 {(a.status === "atencao" || a.status === "trabalhando") && (
-                  <circle cx={p.x + raio * 0.72} cy={p.y - raio * 0.72} r={celular ? 8 : 5.5} fill={COR_STATUS[a.status]} stroke="#0b1030" strokeWidth="2" />
+                  <circle cx={p.x + r * 0.72} cy={p.y - r * 0.72} r={celular ? 8 : 5.5} fill={COR_STATUS[a.status]} stroke="#0b1030" strokeWidth="2" />
                 )}
-                <text x={xRotulo(p.x, a.nome)} y={p.y + raio + fonte + 6} textAnchor="middle" fill="#e2e8f0" fontSize={fonte} fontWeight={ativo ? 700 : 500} style={{ paintOrder: "stroke" }} stroke="#0b1030" strokeWidth="3">
-                  {a.nome}
+                {!semNome && (
+                <text x={xRotulo(p.x, a.curto ?? a.nome)} y={emCima.has(a.id) ? p.y - r - 8 - (breve ? fonte * 1.05 : 0) : p.y + r + fonte + 6} textAnchor="middle" fill="#e2e8f0" fontSize={fonte} fontWeight={ativo ? 700 : 500} style={{ paintOrder: "stroke" }} stroke="#0b1030" strokeWidth="3">
+                  {a.curto ?? a.nome}
                 </text>
-                {breve && (
-                  <text x={xRotulo(p.x, a.nome)} y={p.y + raio + fonte * 2 + 8} textAnchor="middle" fill="#cbd5e1" fontSize={fonte * 0.75}>
+                )}
+                {breve && !semNome && (
+                  <text x={xRotulo(p.x, a.curto ?? a.nome)} y={emCima.has(a.id) ? p.y - r - 8 : p.y + r + fonte * 2 + 8} textAnchor="middle" fill="#cbd5e1" fontSize={fonte * 0.75}>
                     em breve
                   </text>
                 )}
@@ -300,6 +340,10 @@ function PainelAgente({ a }: { a: Agente }) {
         </div>
       )}
       <dl className="space-y-2 text-sm">
+        <div>
+          <dt className="text-text-muted">Baseado em</dt>
+          <dd className="text-text-primary">{a.baseadoEm}</dd>
+        </div>
         <div>
           <dt className="text-text-muted">Onde roda</dt>
           <dd className="text-text-primary">{a.onde}</dd>
