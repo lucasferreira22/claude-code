@@ -119,6 +119,29 @@ export async function salvarPerfil(
   });
 }
 
+// Atualização parcial (API e conector): o que não vier mantém o valor atual;
+// "" apaga o campo opcional.
+export async function atualizarPerfil(
+  novos: Partial<PerfilEntrada>,
+  logo?: { bytes: Buffer; tipo: string } | "remover"
+) {
+  const atual = await carregarPerfil();
+  const base: Record<string, string | undefined> = {
+    nome: atual?.nome,
+    corPrimaria: atual?.corPrimaria ?? "#0066FF",
+    corSecundaria: atual?.corSecundaria ?? "#0B0E1A",
+    fonte: atual?.fonte ?? "Inter",
+  };
+  for (const k of ["site", "email", "whatsapp", "instagram", "responsavelNome", "responsavelCargo", "cnpj", "cidadeUf", "pastaClientesDriveId"] as const)
+    base[k] = atual?.[k] ?? undefined;
+  const juntos = perfilSchema.safeParse({
+    ...base,
+    ...Object.fromEntries(Object.entries(novos).filter(([, v]) => v !== undefined)),
+  });
+  if (!juntos.success) throw new ErroDocumento(juntos.error.errors.map((e) => `${e.path.join(".")}: ${e.message}`).join("; "));
+  return salvarPerfil(juntos.data, logo);
+}
+
 // WhatsApp no formato do kit: +55 DD NNNNN-NNNN.
 function whatsappKit(v: string | null): string {
   const d = (v ?? "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");

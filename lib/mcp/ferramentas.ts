@@ -68,6 +68,7 @@ import {
   ROTULO_STATUS_DOC,
   TIPOS_DOCUMENTO,
   arquivoSchema,
+  atualizarPerfil,
   carregarPerfil,
   concluirDocumento,
   contextoDocumento,
@@ -1933,8 +1934,24 @@ export const FERRAMENTAS: Ferramenta[] = [
     nome: "agencia_perfil",
     titulo: "Perfil da agência e pasta do cliente",
     descricao:
-      "Sem argumentos: mostra o perfil da agência (marca dos documentos) no formato perfil-agencia.json e a pasta Clientes do Drive. Com cliente e pasta_drive (link ou id): define a pasta do cliente no Drive.",
-    entrada: z.object({ cliente: z.string().optional(), pasta_drive: z.string().max(300).optional() }),
+      "Sem argumentos: mostra o perfil da agência (marca dos documentos) no formato perfil-agencia.json. Com campos do perfil: atualiza só esses campos (\"\" apaga; o logo se troca na tela Perfil da agência). Com cliente e pasta_drive (link ou id): define a pasta do cliente no Drive. Nunca invente dados da agência: use só o que o usuário informou.",
+    entrada: z.object({
+      cliente: z.string().optional(),
+      pasta_drive: z.string().max(300).optional(),
+      nome: z.string().optional(),
+      cor_primaria: z.string().optional().describe("#RRGGBB"),
+      cor_secundaria: z.string().optional().describe("#RRGGBB"),
+      fonte: z.string().optional(),
+      site: z.string().optional(),
+      email: z.string().optional(),
+      whatsapp: z.string().optional(),
+      instagram: z.string().optional(),
+      responsavel: z.string().optional(),
+      cargo: z.string().optional(),
+      cnpj: z.string().optional(),
+      cidade_uf: z.string().optional(),
+      pasta_clientes: z.string().optional().describe("Pasta Clientes no Drive (link ou id)"),
+    }),
     async executar(a, ctx) {
       if (a.cliente && a.pasta_drive !== undefined) {
         const { id } = await acharCliente(a.cliente);
@@ -1942,7 +1959,24 @@ export const FERRAMENTAS: Ferramenta[] = [
         revalidar(`/clientes/${id}`);
         return { ok: true, pastaDriveId: pasta, link: pasta ? linkPastaDrive(pasta) : null };
       }
-      const p = await carregarPerfil();
+      const novos = {
+        nome: a.nome,
+        corPrimaria: a.cor_primaria,
+        corSecundaria: a.cor_secundaria,
+        fonte: a.fonte,
+        site: a.site,
+        email: a.email,
+        whatsapp: a.whatsapp,
+        instagram: a.instagram,
+        responsavelNome: a.responsavel,
+        responsavelCargo: a.cargo,
+        cnpj: a.cnpj,
+        cidadeUf: a.cidade_uf,
+        pastaClientesDriveId: a.pasta_clientes,
+      };
+      const p = Object.values(novos).some((v) => v !== undefined)
+        ? await atualizarPerfil(novos).then((r) => (revalidar("/perfil-agencia"), r))
+        : await carregarPerfil();
       if (!p) return { perfil: null, aviso: "Perfil da agência não cadastrado.", url: url(ctx, "/perfil-agencia") };
       return {
         perfil: perfilKit(p),
