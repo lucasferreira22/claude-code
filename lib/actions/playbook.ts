@@ -105,3 +105,12 @@ export async function resolverPropostaAction(formData: FormData) {
   revalidatePath("/gestor-ia/playbook");
   redirect(`/gestor-ia/playbook/propostas?msg=${encodeURIComponent(msg)}`);
 }
+
+// Aprova de uma vez todas as revalidações pendentes (não mudam texto).
+export async function aprovarRevalidacoesAction() {
+  const u = await usuario();
+  const { aprovarRevalidacoes } = await import("@/lib/revisao-playbook");
+  const n = await aprovarRevalidacoes(u);
+  revalidatePath("/gestor-ia/playbook");
+  redirect(`/gestor-ia/playbook/propostas?msg=${encodeURIComponent(`${n} item(ns) confirmado(s) como válidos; próxima revisão em 90 dias.`)}`);
+}
