@@ -77,6 +77,7 @@ import {
   linkPastaDrive,
   pedirDocumento,
   perfilKit,
+  removerDocumento,
 } from "@/lib/documentos";
 
 import { contextoRevisao, ultimasRevisoes } from "@/lib/revisao-playbook";
@@ -1915,6 +1916,20 @@ export const FERRAMENTAS: Ferramenta[] = [
       });
       revalidar("/gestor-ia/documentos");
       return r;
+    },
+  },
+  {
+    nome: "documento_remover",
+    titulo: "Documentos: remover da lista",
+    descricao:
+      "Tira da ficha do cliente um documento pronto (ex.: versão errada). Não apaga os arquivos do Drive. Peça o OK do usuário e chame com confirmar=true.",
+    destrutiva: true,
+    entrada: z.object({ documento_id: z.string(), confirmar }),
+    async executar(a) {
+      exigirConfirmacao(a.confirmar, "tirar o documento da ficha do cliente (os arquivos no Drive ficam)");
+      await removerDocumento(a.documento_id);
+      revalidar("/gestor-ia/documentos");
+      return { ok: true };
     },
   },
   {
