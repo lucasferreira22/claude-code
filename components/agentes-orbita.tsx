@@ -76,15 +76,23 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
   const W = 1000;
   const H = celular ? 1400 : 820;
   const cx = W / 2;
-  const cy = celular ? 590 : 385;
-  const orbitas: Record<1 | 2 | 3, [number, number]> = celular
-    ? { 1: [195, 205], 2: [315, 335], 3: [425, 465] }
-    : { 1: [205, 125], 2: [330, 210], 3: [445, 292] };
+  const cy = celular ? 600 : 400;
+  // Raio de cada órbita (em 3D) e uma leve inclinação própria, para os anéis
+  // se cruzarem como num sistema solar.
+  const R: Record<1 | 2 | 3, number> = celular ? { 1: 210, 2: 330, 3: 445 } : { 1: 215, 2: 335, 3: 452 };
+  const inclinacao: Record<1 | 2 | 3, number> = celular ? { 1: -0.04, 2: 0.03, 3: -0.02 } : { 1: -0.12, 2: 0.08, 3: -0.05 };
   const fonte = celular ? 27 : 17;
   const raio = celular ? 40 : 28;
-  const raioCentro = celular ? 108 : 70;
-  // Fases por órbita: com 3 / 4 / 4 agentes, os vizinhos ficam sempre separados.
+  const raioCentro = celular ? 108 : 72;
+  const F = 1700; // distância da câmera (perspectiva)
   const fase: Record<1 | 2 | 3, number> = { 1: Math.PI / 2, 2: Math.PI / 4, 3: 0 };
+
+  // Câmera: giro (arrastar na horizontal) e elevação (arrastar na vertical).
+  const [camera, setCamera] = useState({ giro: 0, elev: celular ? 1.0 : 0.66 });
+  useEffect(() => setCamera((c) => ({ ...c, elev: celular ? 1.0 : 0.66 })), [celular]);
+  const arraste = useRef<{ x: number; y: number; giro: number; elev: number; moveu: boolean } | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
+  const escalaTela = () => (svgRef.current ? W / svgRef.current.getBoundingClientRect().width : 1);
 
   const posicoes = useMemo(() => {
     const porOrbita = new Map<number, Agente[]>();
@@ -92,58 +100,149 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
     return porOrbita;
   }, [dados.agentes]);
 
-  // Todas as órbitas giram juntas (uma volta a cada ~4 minutos).
-  const pos = (a: Agente) => {
+  // Ponto da órbita → tela (x, y), profundidade z (positivo = mais longe) e escala.
+  const projetar = (o: 1 | 2 | 3, ang: number) => {
+    let x = R[o] * Math.cos(ang);
+    let y = 0;
+    const z = R[o] * Math.sin(ang);
+    const rl = inclinacao[o];
+    [x, y] = [x * Math.cos(rl) - y * Math.sin(rl), x * Math.sin(rl) + y * Math.cos(rl)];
+    const e = camera.elev;
+    const y2 = y * Math.cos(e) + z * Math.sin(e);
+    const z2 = z * Math.cos(e) - y * Math.sin(e);
+    const s = F / (F + z2);
+    return { x: cx + x * s, y: cy - y2 * s, z: z2, s };
+  };
+  const angulo = (a: Agente) => {
     const lista = posicoes.get(a.orbita) ?? [];
     const i = lista.findIndex((x) => x.id === a.id);
-    const [rx, ry] = orbitas[a.orbita];
-    const ang = fase[a.orbita] + (i / lista.length) * Math.PI * 2 + t * 0.026;
-    return { x: cx + rx * Math.cos(ang), y: cy + ry * Math.sin(ang) };
+    return fase[a.orbita] + (i / lista.length) * Math.PI * 2 + t * 0.026 + camera.giro;
   };
+  const pos = (a: Agente) => projetar(a.orbita, angulo(a));
+  const raioDe = (a: Agente, s: number) => (a.status === "em_breve" ? raio * 0.78 : raio) * s;
+  const zMax = R[3];
+  const luz = (z: number) => 0.55 + 0.45 * (1 - (z + zMax) / (2 * zMax)); // frente mais clara
+
   // Nome sempre dentro da área visível.
   const xRotulo = (x: number, texto: string) => {
     const meio = (texto.length * fonte * 0.56) / 2 + 8;
     return Math.min(W - meio, Math.max(meio, x));
   };
 
-  // Nomes: os ativos sempre aparecem; o de um "em breve" some se cruzaria
-  // outro nome ou outro agente (volta quando ele é selecionado).
+  // Nomes: os ativos sempre aparecem (abaixo ou acima do agente); o de um
+  // "em breve" some se cruzaria outro nome ou agente (volta ao selecionar).
   const posAtual = new Map(dados.agentes.map((a) => [a.id, pos(a)]));
   const ocultos = new Set<string>();
-  const emCima = new Set<string>();
+  type Lugar = { x: number; y: number; ancora: "middle" | "start" | "end" };
+  const lugares = new Map<string, Lugar>();
   {
     type Caixa = { x0: number; y0: number; x1: number; y1: number };
     const bate = (a: Caixa, b: Caixa) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
     const nos: (Caixa & { id: string })[] = dados.agentes.map((a) => {
       const p = posAtual.get(a.id)!;
-      const r = a.status === "em_breve" ? raio * 0.78 : raio;
+      const r = raioDe(a, p.s);
       return { id: a.id, x0: p.x - r, y0: p.y - r, x1: p.x + r, y1: p.y + r };
     });
     const centro: Caixa = { x0: cx - raioCentro, y0: cy - raioCentro, x1: cx + raioCentro, y1: cy + raioCentro };
     const postos: Caixa[] = [];
-    const ordem = [...dados.agentes].sort((a, b) => Number(a.status === "em_breve") - Number(b.status === "em_breve"));
+    // Ativos primeiro (os da frente antes), depois os "em breve".
+    const ordem = [...dados.agentes].sort(
+      (a, b) => Number(a.status === "em_breve") - Number(b.status === "em_breve") || posAtual.get(a.id)!.z - posAtual.get(b.id)!.z
+    );
     for (const a of ordem) {
       const p = posAtual.get(a.id)!;
-      const r = a.status === "em_breve" ? raio * 0.78 : raio;
+      const r = raioDe(a, p.s);
       const texto = a.curto ?? a.nome;
       const w = texto.length * fonte * 0.56;
-      const x = xRotulo(p.x, texto);
       const alt = fonte * (a.status === "em_breve" ? 2.2 : 1.3) + 2;
       const livre = (c: Caixa) =>
-        !postos.some((o) => bate(o, c)) && !bate(centro, c) && !nos.some((n) => n.id !== a.id && bate(n, c));
-      const abaixo: Caixa = { x0: x - w / 2, y0: p.y + r + 4, x1: x + w / 2, y1: p.y + r + 4 + alt };
-      const acima: Caixa = { x0: x - w / 2, y0: p.y - r - 6 - alt, x1: x + w / 2, y1: p.y - r - 6 };
-      if (livre(abaixo)) postos.push(abaixo);
-      else if (livre(acima)) {
-        postos.push(acima);
-        emCima.add(a.id);
+        c.x0 >= 4 && c.x1 <= W - 4 && c.y0 >= 4 && !postos.some((o) => bate(o, c)) && !bate(centro, c) && !nos.some((n) => n.id !== a.id && bate(n, c));
+      const xm = xRotulo(p.x, texto);
+      const opcoes: { caixa: Caixa; lugar: Lugar }[] = [
+        { caixa: { x0: xm - w / 2, y0: p.y + r + 4, x1: xm + w / 2, y1: p.y + r + 4 + alt }, lugar: { x: xm, y: p.y + r + fonte + 2, ancora: "middle" } },
+        { caixa: { x0: xm - w / 2, y0: p.y - r - 6 - alt, x1: xm + w / 2, y1: p.y - r - 6 }, lugar: { x: xm, y: p.y - r - 6 - alt + fonte, ancora: "middle" } },
+        { caixa: { x0: p.x + r + 6, y0: p.y - alt / 2, x1: p.x + r + 6 + w, y1: p.y + alt / 2 }, lugar: { x: p.x + r + 6, y: p.y - alt / 2 + fonte * 0.9, ancora: "start" } },
+        { caixa: { x0: p.x - r - 6 - w, y0: p.y - alt / 2, x1: p.x - r - 6, y1: p.y + alt / 2 }, lugar: { x: p.x - r - 6, y: p.y - alt / 2 + fonte * 0.9, ancora: "end" } },
+      ];
+      // No celular, nome de "em breve" só aparece quando selecionado.
+      if (celular && a.status === "em_breve" && a.id !== sel) {
+        ocultos.add(a.id);
+        continue;
+      }
+      const ok = opcoes.find((o) => livre(o.caixa));
+      if (ok) {
+        postos.push(ok.caixa);
+        lugares.set(a.id, ok.lugar);
       } else if (a.status === "em_breve" && a.id !== sel) ocultos.add(a.id);
-      else postos.push(abaixo);
+      else {
+        // Sem lugar livre: a posição que menos cobre outros nomes.
+        const area = (c: Caixa) =>
+          postos.reduce((t, o) => t + Math.max(0, Math.min(c.x1, o.x1) - Math.max(c.x0, o.x0)) * Math.max(0, Math.min(c.y1, o.y1) - Math.max(c.y0, o.y0)), 0);
+        const melhor = opcoes.filter((o) => o.caixa.x0 >= 0 && o.caixa.x1 <= W).sort((x, y) => area(x.caixa) - area(y.caixa))[0] ?? opcoes[0];
+        postos.push(melhor.caixa);
+        lugares.set(a.id, melhor.lugar);
+      }
     }
   }
 
+  // Anéis: metade de trás (atrás do Orquestrador) e metade da frente.
+  const aneis = ([1, 2, 3] as const).map((o) => {
+    let tras = "";
+    let frente = "";
+    let antes: ReturnType<typeof projetar> | null = null;
+    for (let k = 0; k <= 120; k++) {
+      const q = projetar(o, (k / 120) * Math.PI * 2);
+      if (antes) {
+        const seg = `M${antes.x.toFixed(1)} ${antes.y.toFixed(1)}L${q.x.toFixed(1)} ${q.y.toFixed(1)}`;
+        if ((antes.z + q.z) / 2 > 0) tras += seg;
+        else frente += seg;
+      }
+      antes = q;
+    }
+    return { o, tras, frente };
+  });
+
   const agenteSel = dados.agentes.find((a) => a.id === sel) ?? null;
   const emFoco = agenteSel ?? dados.agentes.find((a) => a.status === "trabalhando") ?? null;
+  const porProfundidade = [...dados.agentes].sort((a, b) => posAtual.get(b.id)!.z - posAtual.get(a.id)!.z);
+  const atras = porProfundidade.filter((a) => posAtual.get(a.id)!.z > 0);
+  const frente = porProfundidade.filter((a) => posAtual.get(a.id)!.z <= 0);
+
+  // Função (não componente) para o React não recriar os nós a cada quadro.
+  const renderNo = (a: Agente) => {
+    const p = posAtual.get(a.id)!;
+    const breve = a.status === "em_breve";
+    const ativo = a.id === sel;
+    const r = raioDe(a, p.s);
+    const l = luz(p.z);
+    return (
+      <g
+        key={a.id}
+        className="ag-no"
+        tabIndex={0}
+        role="button"
+        aria-label={`${a.nome}: ${ROTULO_STATUS[a.status]}`}
+        aria-pressed={ativo}
+        opacity={(breve ? 0.5 : 1) * l}
+        onClick={() => !arraste.current?.moveu && setSel(a.id)}
+        onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setSel(a.id)}
+      >
+        {a.status === "trabalhando" && (
+          <line x1={cx} y1={cy} x2={p.x} y2={p.y} stroke={a.cor} strokeWidth={(celular ? 4 : 2.5) * p.s} strokeDasharray="10 6" strokeLinecap="round" className="ag-fluxo" opacity="0.9" />
+        )}
+        <circle cx={p.x} cy={p.y} r={r * 2.1} fill={a.cor} opacity={ativo ? 0.8 : 0.5} filter="url(#ag-blur)" />
+        {a.status === "trabalhando" && <circle cx={p.x} cy={p.y} r={r} fill="none" stroke={a.cor} strokeWidth="2" className="ag-pulso" />}
+        <circle cx={p.x} cy={p.y} r={r} fill="url(#ag-esfera)" />
+        <circle cx={p.x} cy={p.y} r={r} fill="url(#ag-pontos)" mask="url(#ag-mascara)" opacity="0.8" />
+        <circle cx={p.x} cy={p.y} r={r} fill="url(#ag-sombra)" />
+        <ellipse cx={p.x - r * 0.32} cy={p.y - r * 0.38} rx={r * 0.42} ry={r * 0.28} fill="url(#ag-reflexo)" />
+        <circle className="ag-anel" cx={p.x} cy={p.y} r={r} fill="none" stroke={ativo ? "#fff" : a.cor} strokeOpacity={ativo ? 0.95 : 0.6} strokeWidth={ativo ? 2.5 : 1.4} />
+        {(a.status === "atencao" || a.status === "trabalhando") && (
+          <circle cx={p.x + r * 0.72} cy={p.y - r * 0.72} r={(celular ? 8 : 5.5) * p.s} fill={COR_STATUS[a.status]} stroke="#0b1030" strokeWidth="2" />
+        )}
+      </g>
+    );
+  };
 
   return (
     <div className="grid gap-4 lg:grid-cols-3">
@@ -155,20 +254,52 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
           .ag-fluxo { animation: ag-fluxo 1.1s linear infinite }
           .ag-no { cursor: pointer; outline: none }
           .ag-no:focus-visible .ag-anel { stroke: #fff; stroke-width: 3 }
+          .ag-cena { touch-action: pan-y; cursor: grab }
+          .ag-cena:active { cursor: grabbing }
           @media (prefers-reduced-motion: reduce) { .ag-pulso, .ag-fluxo { animation: none } }
         `}</style>
-        <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="group" aria-label="Equipe de agentes">
+        <svg
+          ref={svgRef}
+          viewBox={`0 0 ${W} ${H}`}
+          className="ag-cena block h-auto w-full select-none"
+          role="group"
+          aria-label="Equipe de agentes"
+          onPointerDown={(e) => {
+            arraste.current = { x: e.clientX, y: e.clientY, giro: camera.giro, elev: camera.elev, moveu: false };
+          }}
+          onPointerMove={(e) => {
+            const d = arraste.current;
+            if (!d) return;
+            const k = escalaTela();
+            const dx = (e.clientX - d.x) * k;
+            const dy = (e.clientY - d.y) * k;
+            if (!d.moveu && Math.hypot(dx, dy) < 6) return;
+            d.moveu = true;
+            setCamera({ giro: d.giro + dx / 260, elev: Math.min(1.4, Math.max(0.3, d.elev + dy / 400)) });
+          }}
+          onPointerUp={() => setTimeout(() => (arraste.current = null), 0)}
+          onPointerLeave={() => (arraste.current = null)}
+        >
           <defs>
             <pattern id="ag-pontos" width="8" height="8" patternUnits="userSpaceOnUse">
               <circle cx="4" cy="4" r="1.35" fill="#fff" />
             </pattern>
-            <radialGradient id="ag-esfera" cx="40%" cy="35%" r="70%">
-              <stop offset="0%" stopColor="#2b2f55" />
-              <stop offset="100%" stopColor="#080918" />
+            <radialGradient id="ag-esfera" cx="38%" cy="32%" r="75%">
+              <stop offset="0%" stopColor="#3a4078" />
+              <stop offset="55%" stopColor="#141633" />
+              <stop offset="100%" stopColor="#05060f" />
             </radialGradient>
-            <radialGradient id="ag-fade" cx="45%" cy="40%" r="60%">
-              <stop offset="0%" stopColor="#fff" stopOpacity="0.9" />
-              <stop offset="100%" stopColor="#fff" stopOpacity="0.15" />
+            <radialGradient id="ag-sombra" cx="35%" cy="30%" r="80%">
+              <stop offset="55%" stopColor="#000" stopOpacity="0" />
+              <stop offset="100%" stopColor="#000" stopOpacity="0.65" />
+            </radialGradient>
+            <radialGradient id="ag-reflexo" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#fff" stopOpacity="0.55" />
+              <stop offset="100%" stopColor="#fff" stopOpacity="0" />
+            </radialGradient>
+            <radialGradient id="ag-fade" cx="40%" cy="35%" r="60%">
+              <stop offset="0%" stopColor="#fff" stopOpacity="0.95" />
+              <stop offset="100%" stopColor="#fff" stopOpacity="0.1" />
             </radialGradient>
             <mask id="ag-mascara" maskContentUnits="objectBoundingBox">
               <circle cx="0.5" cy="0.5" r="0.5" fill="url(#ag-fade)" />
@@ -178,18 +309,11 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
             </filter>
           </defs>
 
-          {/* Órbitas */}
-          {([1, 2, 3] as const).map((o) => (
-            <ellipse key={o} cx={cx} cy={cy} rx={orbitas[o][0]} ry={orbitas[o][1]} fill="none" stroke="#fff" strokeOpacity="0.28" strokeWidth={celular ? 2.4 : 1.4} strokeDasharray="2 7" />
+          {/* Fundo: metade de trás dos anéis e agentes atrás do Orquestrador */}
+          {aneis.map((a) => (
+            <path key={`t-${a.o}`} d={a.tras} fill="none" stroke="#fff" strokeOpacity="0.16" strokeWidth={celular ? 2 : 1.2} strokeDasharray="2 7" />
           ))}
-
-          {/* Fluxo do orquestrador até quem está trabalhando */}
-          {dados.agentes
-            .filter((a) => a.status === "trabalhando")
-            .map((a) => {
-              const p = pos(a);
-              return <line key={`l-${a.id}`} x1={cx} y1={cy} x2={p.x} y2={p.y} stroke={a.cor} strokeWidth={celular ? 4 : 2.5} strokeDasharray="10 6" strokeLinecap="round" className="ag-fluxo" opacity="0.9" />;
-            })}
+          {atras.map(renderNo)}
 
           {/* Orquestrador */}
           <g
@@ -197,61 +321,50 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
             tabIndex={0}
             role="button"
             aria-label="Orquestrador: resumo da equipe"
-            onClick={() => setSel(null)}
+            onClick={() => !arraste.current?.moveu && setSel(null)}
             onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setSel(null)}
           >
-            <circle cx={cx} cy={cy} r={raioCentro * 1.6} fill="#3b82f6" opacity="0.3" filter="url(#ag-blur)" />
-            <circle cx={cx} cy={cy} r={raioCentro * 1.28} fill="none" stroke="#93c5fd" strokeOpacity="0.35" strokeWidth="1.5" />
+            <circle cx={cx} cy={cy} r={raioCentro * 1.7} fill="#3b82f6" opacity="0.32" filter="url(#ag-blur)" />
             <circle cx={cx} cy={cy} r={raioCentro} fill="url(#ag-esfera)" />
-            <circle cx={cx} cy={cy} r={raioCentro} fill="url(#ag-pontos)" mask="url(#ag-mascara)" opacity="0.55" />
+            <circle cx={cx} cy={cy} r={raioCentro} fill="url(#ag-pontos)" mask="url(#ag-mascara)" opacity="0.5" />
+            <circle cx={cx} cy={cy} r={raioCentro} fill="url(#ag-sombra)" />
+            <ellipse cx={cx - raioCentro * 0.3} cy={cy - raioCentro * 0.38} rx={raioCentro * 0.42} ry={raioCentro * 0.26} fill="url(#ag-reflexo)" />
             <circle className="ag-anel" cx={cx} cy={cy} r={raioCentro} fill="none" stroke="#93c5fd" strokeOpacity="0.5" strokeWidth="1.5" />
+            {/* Anel equatorial, inclinado com a câmera */}
+            <ellipse cx={cx} cy={cy} rx={raioCentro * 1.32} ry={raioCentro * 1.32 * Math.sin(camera.elev)} fill="none" stroke="#93c5fd" strokeOpacity="0.4" strokeWidth="1.5" />
             <text x={cx} y={cy + fonte * 0.35} textAnchor="middle" fill="#fff" fontSize={fonte * 0.82} letterSpacing="2.5" fontWeight="700" style={{ paintOrder: "stroke" }} stroke="#0b1030" strokeWidth="4">
               ORQUESTRADOR
             </text>
           </g>
 
-          {/* Agentes */}
-          {dados.agentes.map((a) => {
-            const p = posAtual.get(a.id)!;
-            const breve = a.status === "em_breve";
-            const semNome = ocultos.has(a.id);
-            const ativo = a.id === sel;
-            const r = breve ? raio * 0.78 : raio;
-            return (
-              <g
-                key={a.id}
-                className="ag-no"
-                tabIndex={0}
-                role="button"
-                aria-label={`${a.nome}: ${ROTULO_STATUS[a.status]}`}
-                aria-pressed={ativo}
-                opacity={breve ? 0.42 : 1}
-                onClick={() => setSel(a.id)}
-                onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && setSel(a.id)}
-              >
-                <circle cx={p.x} cy={p.y} r={r * 2} fill={a.cor} opacity={ativo ? 0.75 : 0.45} filter="url(#ag-blur)" />
-                {a.status === "trabalhando" && (
-                  <circle cx={p.x} cy={p.y} r={r} fill="none" stroke={a.cor} strokeWidth="2" className="ag-pulso" />
-                )}
-                <circle cx={p.x} cy={p.y} r={r} fill="url(#ag-esfera)" />
-                <circle cx={p.x} cy={p.y} r={r} fill="url(#ag-pontos)" mask="url(#ag-mascara)" opacity="0.85" />
-                <circle className="ag-anel" cx={p.x} cy={p.y} r={r} fill="none" stroke={ativo ? "#fff" : a.cor} strokeOpacity={ativo ? 0.95 : 0.55} strokeWidth={ativo ? 2.5 : 1.4} />
-                {(a.status === "atencao" || a.status === "trabalhando") && (
-                  <circle cx={p.x + r * 0.72} cy={p.y - r * 0.72} r={celular ? 8 : 5.5} fill={COR_STATUS[a.status]} stroke="#0b1030" strokeWidth="2" />
-                )}
-                {!semNome && (
-                <text x={xRotulo(p.x, a.curto ?? a.nome)} y={emCima.has(a.id) ? p.y - r - 8 - (breve ? fonte * 1.05 : 0) : p.y + r + fonte + 6} textAnchor="middle" fill="#e2e8f0" fontSize={fonte} fontWeight={ativo ? 700 : 500} style={{ paintOrder: "stroke" }} stroke="#0b1030" strokeWidth="3">
-                  {a.curto ?? a.nome}
-                </text>
-                )}
-                {breve && !semNome && (
-                  <text x={xRotulo(p.x, a.curto ?? a.nome)} y={emCima.has(a.id) ? p.y - r - 8 : p.y + r + fonte * 2 + 8} textAnchor="middle" fill="#cbd5e1" fontSize={fonte * 0.75}>
-                    em breve
-                  </text>
-                )}
-              </g>
-            );
-          })}
+          {/* Frente: metade da frente dos anéis e agentes à frente */}
+          {aneis.map((a) => (
+            <path key={`f-${a.o}`} d={a.frente} fill="none" stroke="#fff" strokeOpacity="0.34" strokeWidth={celular ? 2.6 : 1.6} strokeDasharray="2 7" />
+          ))}
+          {frente.map(renderNo)}
+
+          {/* Nomes por cima de tudo, para nunca ficarem escondidos */}
+          <g aria-hidden="true" pointerEvents="none">
+            {dados.agentes
+              .filter((a) => lugares.has(a.id) && !ocultos.has(a.id))
+              .map((a) => {
+                const l = lugares.get(a.id)!;
+                const breve = a.status === "em_breve";
+                const z = posAtual.get(a.id)!.z;
+                return (
+                  <g key={`n-${a.id}`} opacity={(breve ? 0.6 : 1) * (0.7 + 0.3 * luz(z))}>
+                    <text x={l.x} y={l.y} textAnchor={l.ancora} fill="#e2e8f0" fontSize={fonte} fontWeight={a.id === sel ? 700 : 500} style={{ paintOrder: "stroke" }} stroke="#0b1030" strokeWidth="3.5">
+                      {a.curto ?? a.nome}
+                    </text>
+                    {breve && (
+                      <text x={l.ancora === "middle" ? l.x : l.ancora === "start" ? l.x : l.x} y={l.y + fonte * 0.95} textAnchor={l.ancora} fill="#cbd5e1" fontSize={fonte * 0.72}>
+                        em breve
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+          </g>
         </svg>
 
         {/* Faixa "o que está fazendo agora" */}
@@ -260,7 +373,7 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
             <span className="mr-2 inline-block h-2 w-2 rounded-full align-middle" style={{ backgroundColor: emFoco ? COR_STATUS[emFoco.status] : "#94A3B8" }} />
             {emFoco ? `${emFoco.nome}: ${emFoco.agora}` : `${dados.orquestrador.ativos} agentes ativos`}
           </div>
-          <p className="text-[11px] text-white/70">Clique num agente para ver o que ele está fazendo agora.</p>
+          <p className="text-[11px] text-white/70">Clique num agente para ver o que ele está fazendo agora · arraste para girar e inclinar.</p>
         </div>
       </div>
 
