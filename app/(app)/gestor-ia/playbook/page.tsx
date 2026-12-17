@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { listarItens, listarPropostas, TIPOS_ITEM, REVISAR_DIAS } from "@/lib/playbook";
-import { formatDate } from "@/lib/labels";
+import { formatDate, formatDateTime } from "@/lib/labels";
+import { ultimasRevisoes } from "@/lib/revisao-playbook";
 import { CATEGORIA_LABEL, TIPO_LABEL } from "@/components/playbook-diff";
 
 export const dynamic = "force-dynamic";
@@ -11,9 +12,10 @@ export default async function PlaybookPage({
   searchParams: { tipo?: string; q?: string; arquivados?: string };
 }) {
   const tipo = (TIPOS_ITEM as readonly string[]).includes(searchParams.tipo ?? "") ? searchParams.tipo : undefined;
-  const [itens, pendentes] = await Promise.all([
+  const [itens, pendentes, revisoes] = await Promise.all([
     listarItens({ tipo, busca: searchParams.q || undefined, incluirInativos: searchParams.arquivados === "1" }),
     listarPropostas("PENDENTE", 200),
+    ultimasRevisoes(6).catch(() => []),
   ]);
   const vencidos = itens.filter((i) => i.vencido && i.ativo).length;
 
@@ -47,6 +49,47 @@ export default async function PlaybookPage({
           Propostas{pendentes.length ? ` (${pendentes.length})` : ""}
         </Link>
       </div>
+
+      <section className="card space-y-2 p-4 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-semibold text-text-primary">Revisão mensal</h2>
+          <span className="text-xs text-text-muted">Todo dia 2: novidades oficiais da Meta, Google, WhatsApp e LGPD + resultados das suas ações</span>
+        </div>
+        {revisoes.length === 0 ? (
+          <p className="text-text-secondary">Ainda não houve revisão. A primeira roda no próximo dia 2.</p>
+        ) : (
+          <ul className="space-y-2">
+            {revisoes.map((r) => (
+              <li key={r.id}>
+                <details>
+                  <summary className="cursor-pointer">
+                    <span className="font-medium">{r.mes}</span>{" "}
+                    <span className="text-text-secondary">
+                      {r.concluidaEm ? `concluída em ${formatDateTime(r.concluidaEm)}` : "em andamento"} · {r.propostas} proposta(s)
+                    </span>
+                  </summary>
+                  {r.resumo && <p className="mt-2 whitespace-pre-wrap text-text-secondary">{r.resumo}</p>}
+                  {r.fontes.length > 0 && (
+                    <ul className="mt-2 list-disc pl-5 text-xs text-text-muted">
+                      {r.fontes.slice(0, 20).map((f, i) => (
+                        <li key={i} className="break-all">
+                          {/^https?:\/\//.test(f) ? (
+                            <a href={f} target="_blank" rel="noreferrer" className="underline">
+                              {f}
+                            </a>
+                          ) : (
+                            f
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </details>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       {(pendentes.length > 0 || vencidos > 0) && (
         <div className="card flex flex-wrap gap-4 p-4 text-sm">

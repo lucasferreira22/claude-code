@@ -800,3 +800,19 @@ model Briefing {
   @@index([clientId, criadoEm])
   @@map("briefings")
 }
+
+// Revisão mensal do playbook (etapa 6): a tarefa agendada pesquisa mudanças
+// das plataformas e os resultados internos e propõe atualizações; o dono aprova.
+model PlaybookRevisao {
+  id          String    @id @default(cuid())
+  mes         String    @unique // AAAA-MM
+  resumo      String?
+  // Itens conferidos: [{ slug, resultado: "ALTERAR" | "REVALIDAR" | "ARQUIVAR" | "CRIAR" | "SEM_MUDANCA", nota }]
+  itens       Json?
+  fontes      String[]
+  propostas   Int       @default(0)
+  criadoEm    DateTime  @default(now())
+  concluidaEm DateTime?
+
+  @@map("playbook_revisoes")
+}

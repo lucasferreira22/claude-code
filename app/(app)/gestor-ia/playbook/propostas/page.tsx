@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { arquivosDe, lerItem, listarPropostas, mudancasArquivos } from "@/lib/playbook";
-import { resolverPropostaAction } from "@/lib/actions/playbook";
+import { aprovarRevalidacoesAction, resolverPropostaAction } from "@/lib/actions/playbook";
 import { formatDateTime } from "@/lib/labels";
 import { PlaybookDiff } from "@/components/playbook-diff";
 
@@ -46,6 +46,18 @@ export default async function PropostasPage({ searchParams }: { searchParams: { 
           Resolvidas
         </Link>
       </div>
+
+      {!resolvidas && propostas.filter((p) => p.tipo === "REVALIDAR").length > 1 && (
+        <form action={aprovarRevalidacoesAction} className="card flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+          <span className="text-text-secondary">
+            {propostas.filter((p) => p.tipo === "REVALIDAR").length} itens conferidos e sem mudança: confirmar todos renova o prazo de revisão,
+            sem alterar nenhum texto.
+          </span>
+          <button type="submit" className="btn-secondary">
+            Confirmar todos os válidos
+          </button>
+        </form>
+      )}
 
       {propostas.length === 0 && (
         <div className="card p-6 text-sm text-text-secondary">

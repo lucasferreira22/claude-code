@@ -79,6 +79,8 @@ import {
   perfilKit,
 } from "@/lib/documentos";
 
+import { contextoRevisao, ultimasRevisoes } from "@/lib/revisao-playbook";
+
 export type Contexto = { userId: string; userNome: string; origem: string };
 
 export class ErroFerramenta extends Error {}
@@ -1983,6 +1985,22 @@ export const FERRAMENTAS: Ferramenta[] = [
         temLogo: !!p.logo,
         pastaClientesDriveId: p.pastaClientesDriveId,
         url: url(ctx, "/perfil-agencia"),
+      };
+    },
+  },
+  {
+    nome: "playbook_revisao",
+    titulo: "Playbook: revisão mensal",
+    descricao:
+      "Revisões mensais do playbook (o que foi conferido, fontes e propostas) e, com detalhe=true, o que está para vencer no mês, as propostas abertas, o placar das intervenções e as notas do dono dos últimos 60 dias.",
+    somenteLeitura: true,
+    entrada: z.object({ detalhe: z.boolean().optional() }),
+    async executar(a, ctx) {
+      const revisoes = await ultimasRevisoes(6);
+      return {
+        revisoes,
+        ...(a.detalhe ? { contexto: await contextoRevisao() } : {}),
+        url: url(ctx, "/gestor-ia/playbook"),
       };
     },
   },
