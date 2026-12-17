@@ -66,6 +66,22 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
   const t = useTempo();
   const [sel, setSel] = useState<string | null>(null);
 
+  // Painel lateral: dá para esconder (só em telas largas) para a cena ocupar tudo.
+  const [painelOculto, setPainelOculto] = useState(false);
+  useEffect(() => {
+    try {
+      setPainelOculto(localStorage.getItem("agentes-painel-oculto") === "1");
+    } catch {}
+  }, []);
+  const alternarPainel = () =>
+    setPainelOculto((v) => {
+      try {
+        localStorage.setItem("agentes-painel-oculto", v ? "0" : "1");
+      } catch {}
+      return !v;
+    });
+  const amplo = painelOculto && largura >= 1024;
+
   // Atualiza sozinho: mais rápido enquanto algum agente trabalha.
   const trabalhando = dados.agentes.some((a) => a.status === "trabalhando");
   useEffect(() => {
@@ -77,6 +93,9 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
   const H = celular ? 1400 : 820;
   const cx = W / 2;
   const cy = celular ? 600 : 400;
+  // Com o painel escondido a cena fica mais larga: abre espaço dos dois lados.
+  const X0 = amplo ? -150 : 0;
+  const X1 = amplo ? W + 150 : W;
   // Raio de cada órbita (em 3D) e uma leve inclinação própria, para os anéis
   // se cruzarem como num sistema solar.
   const R: Record<1 | 2 | 3, number> = celular ? { 1: 210, 2: 330, 3: 445 } : { 1: 215, 2: 335, 3: 452 };
@@ -92,7 +111,7 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
   useEffect(() => setCamera((c) => ({ ...c, elev: celular ? 1.0 : 0.66 })), [celular]);
   const arraste = useRef<{ x: number; y: number; giro: number; elev: number; moveu: boolean } | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const escalaTela = () => (svgRef.current ? W / svgRef.current.getBoundingClientRect().width : 1);
+  const escalaTela = () => (svgRef.current ? (X1 - X0) / svgRef.current.getBoundingClientRect().width : 1);
 
   const posicoes = useMemo(() => {
     const porOrbita = new Map<number, Agente[]>();
@@ -126,7 +145,7 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
   // Nome sempre dentro da área visível.
   const xRotulo = (x: number, texto: string) => {
     const meio = (texto.length * fonte * 0.56) / 2 + 8;
-    return Math.min(W - meio, Math.max(meio, x));
+    return Math.min(X1 - meio, Math.max(X0 + meio, x));
   };
 
   // Nomes: os ativos sempre aparecem (abaixo ou acima do agente); o de um
@@ -156,7 +175,7 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
       const w = texto.length * fonte * 0.56;
       const alt = fonte * (a.status === "em_breve" ? 2.2 : 1.3) + 2;
       const livre = (c: Caixa) =>
-        c.x0 >= 4 && c.x1 <= W - 4 && c.y0 >= 4 && !postos.some((o) => bate(o, c)) && !bate(centro, c) && !nos.some((n) => n.id !== a.id && bate(n, c));
+        c.x0 >= X0 + 4 && c.x1 <= X1 - 4 && c.y0 >= 4 && !postos.some((o) => bate(o, c)) && !bate(centro, c) && !nos.some((n) => n.id !== a.id && bate(n, c));
       const xm = xRotulo(p.x, texto);
       const opcoes: { caixa: Caixa; lugar: Lugar }[] = [
         { caixa: { x0: xm - w / 2, y0: p.y + r + 4, x1: xm + w / 2, y1: p.y + r + 4 + alt }, lugar: { x: xm, y: p.y + r + fonte + 2, ancora: "middle" } },
@@ -178,7 +197,7 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
         // Sem lugar livre: a posição que menos cobre outros nomes.
         const area = (c: Caixa) =>
           postos.reduce((t, o) => t + Math.max(0, Math.min(c.x1, o.x1) - Math.max(c.x0, o.x0)) * Math.max(0, Math.min(c.y1, o.y1) - Math.max(c.y0, o.y0)), 0);
-        const melhor = opcoes.filter((o) => o.caixa.x0 >= 0 && o.caixa.x1 <= W).sort((x, y) => area(x.caixa) - area(y.caixa))[0] ?? opcoes[0];
+        const melhor = opcoes.filter((o) => o.caixa.x0 >= X0 && o.caixa.x1 <= X1).sort((x, y) => area(x.caixa) - area(y.caixa))[0] ?? opcoes[0];
         postos.push(melhor.caixa);
         lugares.set(a.id, melhor.lugar);
       }
@@ -245,8 +264,8 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
   };
 
   return (
-    <div className="grid gap-4 lg:grid-cols-3">
-      <div className="relative overflow-hidden rounded-2xl lg:col-span-2" style={{ background: "radial-gradient(120% 90% at 50% 45%, #1b2a6b 0%, #121a45 45%, #070b22 100%)" }}>
+    <div className={`grid gap-4 ${amplo ? "" : "lg:grid-cols-3"}`}>
+      <div className={`relative overflow-hidden rounded-2xl ${amplo ? "" : "lg:col-span-2"}`} style={{ background: "radial-gradient(120% 90% at 50% 45%, #1b2a6b 0%, #121a45 45%, #070b22 100%)" }}>
         <style>{`
           @keyframes ag-pulso { 0% { transform: scale(1); opacity: .75 } 100% { transform: scale(1.9); opacity: 0 } }
           @keyframes ag-fluxo { to { stroke-dashoffset: -32 } }
@@ -260,7 +279,7 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
         `}</style>
         <svg
           ref={svgRef}
-          viewBox={`0 0 ${W} ${H}`}
+          viewBox={`${X0} 0 ${X1 - X0} ${H}`}
           className="ag-cena block h-auto w-full select-none"
           role="group"
           aria-label="Equipe de agentes"
@@ -367,6 +386,23 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
           </g>
         </svg>
 
+        <button
+          type="button"
+          onClick={alternarPainel}
+          aria-pressed={amplo}
+          title={amplo ? "Mostrar o painel ao lado" : "Esconder o painel e ampliar a cena"}
+          className="absolute right-3 top-3 hidden items-center gap-1.5 rounded-full border border-white/20 bg-black/45 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur hover:bg-black/65 lg:inline-flex"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            {amplo ? (
+              <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />
+            ) : (
+              <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+            )}
+          </svg>
+          {amplo ? "Mostrar painel" : "Ampliar cena"}
+        </button>
+
         {/* Faixa "o que está fazendo agora" */}
         <div className="pointer-events-none absolute inset-x-0 bottom-3 flex flex-col items-center gap-1 px-3 text-center">
           <div className="max-w-full rounded-2xl border border-white/20 bg-black/55 px-4 py-1.5 text-xs font-semibold uppercase tracking-wide text-white sm:rounded-full sm:text-sm">
@@ -378,7 +414,7 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
       </div>
 
       {/* Painel */}
-      <aside className="card space-y-4 p-5" aria-live="polite">
+      <aside className={`card space-y-4 p-5 ${amplo ? "hidden" : ""}`} aria-live="polite">
         {agenteSel ? (
           <PainelAgente a={agenteSel} />
         ) : (
