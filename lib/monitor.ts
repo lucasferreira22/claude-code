@@ -396,6 +396,11 @@ export async function sincronizarAlertas(cliente: { id: string; nome: string }, 
         data: { ...dados, clientId: cliente.id, clienteNome: cliente.nome, plataforma: a.plataforma, categoria: "ALERTA", controleId: chave },
       });
       novos++;
+      // Cansaço de criativo (frequência alta ou CTR caindo) pede peças novas.
+      if (a.plataforma === "META" && (a.regra === "frequencia" || a.regra === "queda_ctr")) {
+        const { pedidoAutomatico } = await import("@/lib/criativos");
+        await pedidoAutomatico(cliente.id, "MONITOR", `${dados.titulo}\n${a.detalhe}`).catch((e) => console.error("pedido de criativo automático", e));
+      }
     }
   }
   // O que não disparou hoje normalizou.

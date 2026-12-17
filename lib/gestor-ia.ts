@@ -223,6 +223,20 @@ export async function registrarAnalise(dados: AnaliseEntrada) {
     return a;
   });
 
+  // Sugestão de criativo NOVO (sem ação de pausar/ativar) vira pedido para o
+  // agente Criativos (um aberto por cliente; o dono pode desligar no perfil).
+  try {
+    const novos = await prisma.gestorSugestao.findMany({
+      where: { analiseId: analise.id, categoria: "CRIATIVO", acao: { equals: Prisma.DbNull }, clientId: { not: null } },
+      select: { id: true, clientId: true, titulo: true, detalhe: true },
+    });
+    const { pedidoAutomatico } = await import("@/lib/criativos");
+    for (const s of novos)
+      await pedidoAutomatico(s.clientId, "GESTOR", `${s.titulo}${s.detalhe ? `\n${s.detalhe}` : ""}`, s.id);
+  } catch (e) {
+    console.error("pedido de criativo automático", e);
+  }
+
   return {
     analiseId: analise.id,
     sugestoes: linhas.length,
