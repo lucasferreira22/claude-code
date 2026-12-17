@@ -81,6 +81,11 @@ function montarMenu(categorias: { id: string; nome: string }[]): Secao[] {
           icone: I.gestor,
           itens: [
             {
+              href: "/gestor-ia/agentes",
+              label: "Agentes",
+              ativo: (p) => p.startsWith("/gestor-ia/agentes"),
+            },
+            {
               href: "/gestor-ia",
               label: "Sugestões",
               ativo: (p, aba) => p === "/gestor-ia" && aba !== "historico" && aba !== "notas",
