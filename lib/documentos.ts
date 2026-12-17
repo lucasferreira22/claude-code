@@ -365,6 +365,26 @@ export async function cancelarDocumento(id: string) {
   if (r.count === 0) throw new ErroDocumento("Só dá para cancelar um pedido na fila ou com erro.");
 }
 
+// Tira da lista um documento pronto (ex.: versão errada). Os arquivos no
+// Drive não são apagados por aqui; o registro some da ficha e deixa de
+// servir de "documento anterior" para as próximas gerações.
+export async function removerDocumento(id: string) {
+  const d = await prisma.documento.findUnique({ where: { id }, select: { status: true, clientId: true, titulo: true, tipo: true } });
+  if (!d) throw new ErroDocumento("Documento não encontrado.");
+  if (d.status === "PEDIDO" || d.status === "GERANDO")
+    throw new ErroDocumento("Esse documento ainda está na fila; use Cancelar pedido.");
+  if (d.status === "CANCELADO") return;
+  await prisma.documento.update({ where: { id }, data: { status: "CANCELADO", travadoAte: null } });
+  await prisma.clientNote
+    .create({
+      data: {
+        clientId: d.clientId,
+        conteudo: `[Documentos] ${d.titulo ?? ROTULO_DOCUMENTO[d.tipo]} removido da lista (os arquivos no Drive não são apagados pelo CRM).`,
+      },
+    })
+    .catch(() => {});
+}
+
 export async function refazerDocumento(id: string) {
   const r = await prisma.documento.updateMany({
     where: { id, status: "ERRO" },

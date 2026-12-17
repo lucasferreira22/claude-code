@@ -1,7 +1,8 @@
 import type { StatusDocumento, TipoDocumento } from "@prisma/client";
 import { formatDateTime } from "@/lib/labels";
 import { ROTULO_DOCUMENTO, ROTULO_STATUS_DOC } from "@/lib/documentos";
-import { cancelarDocumentoAction, refazerDocumentoAction } from "@/lib/actions/documentos";
+import { cancelarDocumentoAction, refazerDocumentoAction, removerDocumentoAction } from "@/lib/actions/documentos";
+import { RemoverDocumento } from "@/components/remover-documento";
 
 type Arquivo = { nome: string; formato: string; url: string };
 export type DocLinha = {
@@ -62,6 +63,14 @@ export function ListaDocumentos({ docs, voltar, mostrarCliente = false }: { docs
             <p className="whitespace-pre-line text-xs text-text-muted">Pedido: {d.observacoes}</p>
           )}
           {d.erro && d.status !== "PRONTO" && <p className="text-xs text-status-error">Último erro: {d.erro}</p>}
+          {d.status === "PRONTO" && (
+            <div className="flex gap-3 text-xs">
+              <RemoverDocumento
+                action={removerDocumentoAction.bind(null, d.id, voltar)}
+                titulo={d.titulo ?? ROTULO_DOCUMENTO[d.tipo]}
+              />
+            </div>
+          )}
           {(d.status === "PEDIDO" || d.status === "ERRO") && (
             <div className="flex gap-3 text-xs">
               {d.status === "ERRO" && (

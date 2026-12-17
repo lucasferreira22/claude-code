@@ -12,6 +12,7 @@ import {
   pedirDocumento,
   perfilSchema,
   refazerDocumento,
+  removerDocumento,
   responderBriefing,
   salvarPerfil,
   type Respostas,
@@ -96,6 +97,19 @@ export async function cancelarDocumentoAction(id: string, voltar: string) {
     erro = msg(e);
   }
   revalidatePath(voltar.split("?")[0].split("#")[0]);
+  redirect(erro ? `${voltar}${voltar.includes("?") ? "&" : "?"}docErro=${encodeURIComponent(erro)}` : voltar);
+}
+
+export async function removerDocumentoAction(id: string, voltar: string) {
+  await exigirLogin();
+  let erro = "";
+  try {
+    await removerDocumento(id);
+  } catch (e) {
+    erro = msg(e);
+  }
+  revalidatePath(voltar.split("?")[0].split("#")[0]);
+  revalidatePath("/gestor-ia/documentos");
   redirect(erro ? `${voltar}${voltar.includes("?") ? "&" : "?"}docErro=${encodeURIComponent(erro)}` : voltar);
 }
 
