@@ -685,6 +685,13 @@ async function rodarComTrava(
     }
   }
 
+  // 4) Aviso dos alertas novos no WhatsApp (uma vez por rodada)
+  if (!exec.whatsapp) {
+    if (sobra() < Math.min(12_000, tempoMax * 0.5)) return { continuar: true, exec };
+    const { avisarAlertasNovos } = await import("@/lib/monitor-whatsapp");
+    await avisarAlertasNovos(exec, conexao);
+  }
+
   exec = await prisma.monitorExecucao.update({
     where: { id: exec.id },
     data: { concluidoEm: new Date(), clientes: clientes.length, erros, alertas: await contarAlertas() },

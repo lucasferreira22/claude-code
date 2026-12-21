@@ -2,7 +2,8 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { carregarRegras, PREFIXO_ALERTA, SKILL_MONITOR } from "@/lib/monitor";
 import { diaSP } from "@/lib/intervencoes";
-import { reiniciarDiaAction, rodarMonitorAction } from "@/lib/actions/monitor";
+import { reiniciarDiaAction, rodarMonitorAction, salvarWhatsappMonitorAction } from "@/lib/actions/monitor";
+import { configWhatsappMonitor, type AvisoWhatsapp } from "@/lib/monitor-whatsapp";
 import { formatDateTime } from "@/lib/labels";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +19,7 @@ const REGRA_LABEL: Record<string, string> = {
 
 export default async function MonitorPage({ searchParams }: { searchParams: { msg?: string } }) {
   const hoje = diaSP(new Date());
-  const [exec, alertas, { regras, versao }] = await Promise.all([
+  const [exec, alertas, { regras, versao }, wpp] = await Promise.all([
     prisma.monitorExecucao.findFirst({ orderBy: { dia: "desc" } }),
     prisma.gestorSugestao.findMany({
       where: { status: "PENDENTE", controleId: { startsWith: PREFIXO_ALERTA } },
@@ -26,7 +27,24 @@ export default async function MonitorPage({ searchParams }: { searchParams: { ms
       select: { id: true, clientId: true, clienteNome: true, prioridade: true, titulo: true, detalhe: true, controleId: true, criadoEm: true },
     }),
     carregarRegras(),
+    configWhatsappMonitor(),
   ]);
+  const aviso = (exec?.whatsapp as AvisoWhatsapp | null) ?? null;
+  const textoAviso = !aviso
+    ? exec?.concluidoEm
+      ? "Esta rodada terminou antes do aviso existir."
+      : "Sai no fim da rodada, só se houver alerta novo."
+    : aviso.status === "enviado"
+    ? `Enviado ${formatDateTime(new Date(aviso.em))} para "${aviso.grupo}" com ${aviso.alertas} alerta(s) novo(s).`
+    : aviso.status === "na_fila"
+    ? `Na fila do NoBreakAds desde ${formatDateTime(new Date(aviso.em))} (${aviso.alertas} alerta(s) novo(s)).`
+    : aviso.status === "sem_novos"
+    ? "Nenhum alerta novo nesta rodada, então nada foi enviado."
+    : aviso.status === "desligado"
+    ? "Aviso desligado nesta rodada."
+    : aviso.status === "enviando"
+    ? "O envio começou e não terminou; confira o grupo antes de rodar de novo."
+    : `Não enviado: ${aviso.erro ?? "erro desconhecido"}`;
   const erros = (exec?.erros as { cliente: string; erro: string }[] | null) ?? [];
   const p1 = alertas.filter((a) => a.prioridade === "ALTA");
   const p2 = alertas.filter((a) => a.prioridade !== "ALTA");
@@ -87,6 +105,40 @@ export default async function MonitorPage({ searchParams }: { searchParams: { ms
             </ul>
           </details>
         )}
+      </section>
+
+      <section className="card space-y-3 p-5 text-sm">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-text-secondary">Aviso no WhatsApp</h2>
+            <p className="text-text-secondary">
+              No fim de cada rodada, os alertas <strong>novos</strong> do dia vão numa mensagem só para o grupo interno do
+              NoBreakAds. O que continua de dias anteriores não se repete; sem alerta novo, nada é enviado.
+            </p>
+          </div>
+          <span className={wpp.ativo ? "badge-success" : "badge"}>{wpp.ativo ? "Ligado" : "Desligado"}</span>
+        </div>
+        <p className={aviso?.status === "erro" ? "text-status-warning" : "text-text-primary"}>
+          <span className="text-text-muted">Rodada de {exec ? exec.dia.split("-").reverse().join("/") : "hoje"}: </span>
+          {textoAviso}
+        </p>
+        <form
+          key={`${wpp.ativo}|${wpp.grupo}|${searchParams.msg ?? ""}`}
+          action={salvarWhatsappMonitorAction}
+          className="flex flex-wrap items-end gap-3"
+        >
+          <label className="flex items-center gap-2">
+            <input type="checkbox" name="ativo" value="1" defaultChecked={wpp.ativo} />
+            Enviar alertas novos
+          </label>
+          <label className="flex min-w-[16rem] flex-1 flex-col gap-1">
+            <span className="text-xs text-text-muted">Nome do grupo interno (basta parte do nome)</span>
+            <input name="grupo" defaultValue={wpp.grupo} className="input" maxLength={120} />
+          </label>
+          <button type="submit" className="btn-secondary">
+            Salvar
+          </button>
+        </form>
       </section>
 
       {([
