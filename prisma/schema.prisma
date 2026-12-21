@@ -702,6 +702,8 @@ model MonitorExecucao {
   chamadas     Int       @default(0)
   // Trava: só uma execução por vez (agendamento, continuação e "Rodar agora").
   travadoAte   DateTime?
+  // Aviso no WhatsApp dos alertas novos do dia: { status, em, alertas, grupo, erro }
+  whatsapp     Json?
   atualizadoEm DateTime  @updatedAt
 
   @@map("monitor_execucoes")
@@ -735,6 +737,10 @@ model PerfilAgencia {
   // e o Monitor podem pedir criativos sozinhos.
   criativosTetoMensal  Int      @default(200)
   criativosAutomaticos Boolean  @default(true)
+  // Monitor diário: avisa os alertas novos do dia num grupo interno do
+  // WhatsApp (pelo NoBreakAds). Grupo achado pelo nome.
+  monitorWhatsapp      Boolean  @default(true)
+  monitorWhatsappGrupo String   @default("Verificação de Saldo")
   atualizadoEm         DateTime @updatedAt
 
   @@map("perfil_agencia")

@@ -158,7 +158,7 @@ export async function statusAgentes() {
       nome: "Monitor Diário",
       papel: "Vigia as contas todo dia e dispara alertas",
       descricao:
-        "Confere CPA acima do alvo, gasto sem conversão, frequência, queda de CTR, campanha sem entrega e saldo baixo, com limites calibrados para cada cliente. Alerta que normaliza sai sozinho.",
+        "Confere CPA acima do alvo, gasto sem conversão, frequência, queda de CTR, campanha sem entrega e saldo baixo, com limites calibrados para cada cliente. Alerta que normaliza sai sozinho, e os alertas novos do dia vão numa mensagem só para o grupo interno do WhatsApp.",
       onde: "Rotina da Vercel (CRM)",
       quando: "Todo dia, às 9h",
       proximaEm: iso(proximaExecucao(AGENDA.monitor, agora)),

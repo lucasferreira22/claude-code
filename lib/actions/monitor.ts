@@ -69,3 +69,20 @@ export async function salvarLimitesAction(clientId: string, formData: FormData) 
   revalidatePath(`/clientes/${clientId}`);
   redirect(`/clientes/${clientId}?limOk=1#limites`);
 }
+
+// Aviso dos alertas novos no WhatsApp: ligar/desligar e nome do grupo interno.
+export async function salvarWhatsappMonitorAction(formData: FormData) {
+  await logado();
+  const ativo = formData.get("ativo") === "1";
+  const grupo = String(formData.get("grupo") ?? "").trim().slice(0, 120);
+  const volta = (msg: string) => redirect(`/gestor-ia/monitor?msg=${encodeURIComponent(msg)}`);
+  if (ativo && !grupo) volta("Informe o nome do grupo para ligar o aviso.");
+  const atual = await prisma.perfilAgencia.findUnique({ where: { id: "agencia" }, select: { id: true } });
+  if (!atual) volta("Cadastre antes o perfil da agência (Administração → Perfil da agência).");
+  await prisma.perfilAgencia.update({
+    where: { id: "agencia" },
+    data: { monitorWhatsapp: ativo, ...(grupo ? { monitorWhatsappGrupo: grupo } : {}) },
+  });
+  revalidatePath("/gestor-ia/monitor");
+  volta(ativo ? `Aviso no WhatsApp ligado: grupo "${grupo}".` : "Aviso no WhatsApp desligado.");
+}
