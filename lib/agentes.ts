@@ -341,7 +341,6 @@ export async function statusAgentes() {
         ["planejador", "Planejador de Contas", "Planejador", "Hipóteses, testes A/B e plano por cliente", "Equipe de IA: agente Planejador de Contas", "#818CF8"],
         ["proativo", "Proativo", undefined, "Procura oportunidades na carteira e propõe ações antes de alguém pedir", "Equipe de IA: agente Proativo", "#F472B6"],
         ["instagram", "Relacionamento Instagram", "Instagram", "Posts e comentários do Instagram dos clientes", "Equipe de IA: agente Relacionamento Instagram", "#C084FC"],
-        ["gestor_b", "Gestor de Tráfego B", "Gestor B", "Segunda carteira de tráfego (só se houver duas carteiras)", "Equipe de IA: agente Gestor de Tráfego B", "#FCA5A5"],
       ] as const
     ).map(
       ([id, nome, curto, papel, baseadoEm, cor]): Agente => ({
