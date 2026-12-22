@@ -763,10 +763,14 @@ model OrquestradorMensagem {
   tipo          String   @default("text") // text | template | outro
   texto         String
   // ENTRADA: RECEBIDA | PROCESSANDO | RESPONDIDA | IGNORADA | ERRO
-  // SAIDA: ENVIADA | ENTREGUE | LIDA | ERRO
+  // (AGRUPADA = mídia sem legenda respondida junto com a mensagem seguinte)
+  // SAIDA: ENVIADA | ENTREGUE | LIDA | ERRO | AGUARDANDO_JANELA
   status        String
   erro          String?
   ferramentas   Json? // nomes das ferramentas usadas na resposta
+  // Mídia recebida ({ midia: { id, mime, tipo, nome } }) ou aviso guardado
+  // para quando a janela de 24 h abrir ({ aviso: "criativos", pedidoId }).
+  anexos        Json?
   tokensEntrada Int?
   tokensSaida   Int?
   tokensCache   Int?

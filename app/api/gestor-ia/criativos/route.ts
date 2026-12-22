@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { waitUntil } from "@vercel/functions";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { chaveValida } from "@/lib/gestor-ia";
@@ -13,6 +14,7 @@ import {
   publicacaoSchema,
   registrarPublicacao,
 } from "@/lib/criativos";
+import { avisarCriativosProntos } from "@/lib/orquestrador/criativos";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -62,7 +64,10 @@ export async function POST(req: NextRequest) {
     if (a.acao === "assumir") return NextResponse.json(await assumirTrabalho(a.limite ?? 2));
     if (a.acao === "entregar") {
       const { acao: _a, id, ...d } = a;
-      return NextResponse.json(await entregarCriativo(id, d));
+      const r = await entregarCriativo(id, d);
+      // Orquestrador manda as peças no WhatsApp do dono para validar.
+      waitUntil(avisarCriativosProntos(id).catch((e) => console.error("[criativos] aviso WhatsApp", e)));
+      return NextResponse.json(r);
     }
     if (a.acao === "publicado") {
       const { acao: _a, id, ...d } = a;

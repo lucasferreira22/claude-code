@@ -92,11 +92,14 @@ export function numeroAutorizado(numero: string, lista: string[]): boolean {
 // ---------------------------------------------------------------------------
 // Entrada: mensagens e status do corpo do webhook
 // ---------------------------------------------------------------------------
+export type MidiaRecebida = { id: string; mime: string; tipo: "image" | "audio" | "document" | "video" | "sticker"; nome?: string };
+
 export type MensagemRecebida = {
   wamid: string;
   de: string;
   tipo: string;
   texto: string | null;
+  midia: MidiaRecebida | null;
   ts: number;
   numeroId: string | null;
 };
@@ -121,8 +124,13 @@ type Corpo = {
           type?: string;
           timestamp?: string;
           text?: { body?: string };
-          button?: { text?: string };
-          interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } };
+          button?: { text?: string; payload?: string };
+          interactive?: { button_reply?: { id?: string; title?: string }; list_reply?: { id?: string; title?: string } };
+          image?: { id?: string; mime_type?: string; caption?: string };
+          audio?: { id?: string; mime_type?: string; voice?: boolean };
+          document?: { id?: string; mime_type?: string; caption?: string; filename?: string };
+          video?: { id?: string; mime_type?: string; caption?: string };
+          sticker?: { id?: string; mime_type?: string };
         }[];
         statuses?: {
           id?: string;
@@ -147,15 +155,34 @@ export function lerWebhook(corpo: unknown): { mensagens: MensagemRecebida[]; sta
       const numeroId = v.metadata?.phone_number_id ?? null;
       for (const m of v.messages ?? []) {
         if (!m.id || !m.from) continue;
+        // Botão de resposta: o id é o que o CRM pôs no botão (ex.: "SIM 1234").
+        const botao = m.interactive?.button_reply ?? m.interactive?.list_reply;
         const texto =
           m.type === "text"
             ? m.text?.body ?? null
             : m.type === "button"
-              ? m.button?.text ?? null
+              ? m.button?.payload || m.button?.text || null
               : m.type === "interactive"
-                ? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title ?? null
-                : null;
-        mensagens.push({ wamid: m.id, de: digitos(m.from), tipo: m.type ?? "desconhecido", texto, ts: Number(m.timestamp ?? 0), numeroId });
+                ? botao?.id || botao?.title || null
+                : m.type === "image"
+                  ? m.image?.caption ?? null
+                  : m.type === "document"
+                    ? m.document?.caption ?? null
+                    : m.type === "video"
+                      ? m.video?.caption ?? null
+                      : null;
+        let midia: MidiaRecebida | null = null;
+        if (m.type === "image" || m.type === "audio" || m.type === "document" || m.type === "video" || m.type === "sticker") {
+          const d = m[m.type];
+          if (d?.id)
+            midia = {
+              id: d.id,
+              mime: (d.mime_type ?? "").split(";")[0].trim() || "application/octet-stream",
+              tipo: m.type,
+              ...(m.type === "document" && m.document?.filename ? { nome: m.document.filename } : {}),
+            };
+        }
+        mensagens.push({ wamid: m.id, de: digitos(m.from), tipo: m.type ?? "desconhecido", texto, midia, ts: Number(m.timestamp ?? 0), numeroId });
       }
       for (const s of v.statuses ?? []) {
         if (!s.id || !s.status) continue;
@@ -252,6 +279,76 @@ export async function marcarLidaDigitando(wamid: string): Promise<void> {
       // ignora
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// Mídia: baixar o que o dono mandou e enviar imagens/vídeos (criativos)
+// ---------------------------------------------------------------------------
+export const LIMITE_BAIXAR = 20 * 1024 * 1024;
+
+export async function baixarMidia(id: string): Promise<{ bytes: Buffer; mime: string }> {
+  const token = process.env.WHATSAPP_TOKEN;
+  if (!token) throw new ErroWhatsapp("WhatsApp não configurado (WHATSAPP_TOKEN).");
+  const info = await fetch(`${BASE()}/${VERSAO()}/${encodeURIComponent(id)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+  });
+  const j = (await info.json().catch(() => ({}))) as { url?: string; mime_type?: string; file_size?: number; error?: { message?: string } };
+  if (!info.ok || !j.url) throw new ErroWhatsapp(`Meta ${info.status}: ${j.error?.message ?? "mídia não encontrada"}`);
+  if (j.file_size && j.file_size > LIMITE_BAIXAR) throw new ErroWhatsapp("Arquivo grande demais (máximo 20 MB).");
+  const res = await fetch(j.url, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) throw new ErroWhatsapp(`Meta ${res.status}: não consegui baixar a mídia`);
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (bytes.length > LIMITE_BAIXAR) throw new ErroWhatsapp("Arquivo grande demais (máximo 20 MB).");
+  return { bytes, mime: (j.mime_type ?? res.headers.get("content-type") ?? "").split(";")[0].trim() };
+}
+
+// Sobe um arquivo para a Meta e devolve o id da mídia (vale 30 dias).
+export async function subirMidia(bytes: Buffer, mime: string, nome: string): Promise<string> {
+  const token = process.env.WHATSAPP_TOKEN;
+  const numeroId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  if (!token || !numeroId) throw new ErroWhatsapp("WhatsApp não configurado (WHATSAPP_TOKEN e WHATSAPP_PHONE_NUMBER_ID).");
+  const form = new FormData();
+  form.append("messaging_product", "whatsapp");
+  form.append("type", mime);
+  form.append("file", new Blob([new Uint8Array(bytes)], { type: mime }), nome);
+  const res = await fetch(`${BASE()}/${VERSAO()}/${numeroId}/media`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+    cache: "no-store",
+    signal: AbortSignal.timeout(60_000),
+  });
+  const j = (await res.json().catch(() => ({}))) as { id?: string; error?: { message?: string; code?: number } };
+  if (!res.ok || !j.id) throw new ErroWhatsapp(`Meta ${res.status}: ${j.error?.message ?? "falha ao subir a mídia"}`, j.error?.code);
+  return j.id;
+}
+
+export async function enviarMidia(
+  para: string,
+  m: { tipo: "image" | "video" | "document"; id?: string; link?: string; legenda?: string; nome?: string }
+): Promise<string | null> {
+  const alvo: Record<string, unknown> = m.id ? { id: m.id } : { link: m.link };
+  if (m.legenda) alvo.caption = m.legenda.slice(0, 1024);
+  if (m.tipo === "document" && m.nome) alvo.filename = m.nome;
+  const r = await postar({ recipient_type: "individual", to: digitos(para), type: m.tipo, [m.tipo]: alvo });
+  return r.wamid;
+}
+
+// Até 3 botões de resposta (só dentro da janela de 24 h).
+export async function enviarBotoes(para: string, texto: string, botoes: { id: string; titulo: string }[]): Promise<string | null> {
+  const r = await postar({
+    recipient_type: "individual",
+    to: digitos(para),
+    type: "interactive",
+    interactive: {
+      type: "button",
+      body: { text: texto.slice(0, 1024) },
+      action: { buttons: botoes.slice(0, 3).map((b) => ({ type: "reply", reply: { id: b.id.slice(0, 256), title: b.titulo.slice(0, 20) } })) },
+    },
+  });
+  return r.wamid;
 }
 
 // Erro 131047: passou das 24 horas desde a última mensagem do dono.

@@ -3,9 +3,11 @@
 // use AI_GATEWAY_API_KEY. Nenhuma chave fica no código.
 import { getVercelOidcToken } from "@vercel/functions/oidc";
 
-const URL_GATEWAY = () => `${(process.env.AI_GATEWAY_URL || "https://ai-gateway.vercel.sh").replace(/\/$/, "")}/v1/messages`;
+const URL_GATEWAY = () => `${baseGateway()}/v1/messages`;
 
 export const modeloOrquestrador = () => process.env.ORQUESTRADOR_MODELO || "anthropic/claude-sonnet-5";
+export const modeloTranscricao = () => process.env.ORQUESTRADOR_TRANSCRICAO || "openai/gpt-transcribe";
+const baseGateway = () => (process.env.AI_GATEWAY_URL || "https://ai-gateway.vercel.sh").replace(/\/$/, "");
 
 export async function credencialGateway(): Promise<string | null> {
   if (process.env.AI_GATEWAY_API_KEY) return process.env.AI_GATEWAY_API_KEY;
@@ -18,6 +20,8 @@ export async function credencialGateway(): Promise<string | null> {
 
 export type Bloco =
   | { type: "text"; text: string }
+  | { type: "image"; source: { type: "base64"; media_type: string; data: string } }
+  | { type: "document"; source: { type: "base64"; media_type: "application/pdf"; data: string }; title?: string }
   | { type: "tool_use"; id: string; name: string; input: Record<string, unknown> }
   | { type: "tool_result"; tool_use_id: string; content: string; is_error?: boolean };
 
@@ -71,4 +75,27 @@ export async function chamarModelo(opts: {
     throw new ErroIA(`AI Gateway ${res.status}: ${msg}`);
   }
   return j;
+}
+
+// Áudio do WhatsApp (ogg/opus) → texto, pelo modelo de transcrição do Gateway.
+export async function transcrever(opts: { credencial: string; bytes: Buffer; mime: string }): Promise<string> {
+  const res = await fetch(`${baseGateway()}/v4/ai/transcription-model`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${opts.credencial}`,
+      "ai-gateway-protocol-version": "0.0.1",
+      "ai-transcription-model-specification-version": "4",
+      "ai-model-id": modeloTranscricao(),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ audio: opts.bytes.toString("base64"), mediaType: opts.mime || "audio/ogg" }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(30_000),
+  });
+  const j = (await res.json().catch(() => null)) as { text?: string; error?: { message?: string } | string } | null;
+  if (!res.ok || !j || typeof j.text !== "string") {
+    const msg = typeof j?.error === "string" ? j.error : j?.error?.message ?? res.statusText;
+    throw new ErroIA(`Transcrição ${res.status}: ${msg}`);
+  }
+  return j.text.trim();
 }

@@ -8,6 +8,8 @@ import { prisma } from "@/lib/prisma";
 import { acaoSchema } from "@/lib/gestor-ia";
 import { prepararAcaoSugestao } from "@/lib/gestor-aplicar";
 import { abrirSessao } from "@/lib/nobreakads";
+import { decidirCriativo, decisaoSchema, ErroCriativo, pedidoSchema, pedirCriativo, ROTULO_STATUS_CRIATIVO } from "@/lib/criativos";
+import { enviarPecas } from "./criativos";
 import { chamarFerramenta, ErroFerramenta, FERRAMENTAS, type Contexto } from "@/lib/mcp/ferramentas";
 import type { DefFerramenta } from "./ia";
 
@@ -34,10 +36,22 @@ const LIMITE_RESULTADO = 14_000;
 
 type Extra = {
   nome: string;
+  titulo?: string;
   descricao: string;
   entrada: z.ZodTypeAny;
-  executar: (args: any, ctx: Contexto) => Promise<unknown>; // eslint-disable-line @typescript-eslint/no-explicit-any
+  // Sempre pede o "SIM <código>" do dono antes de rodar.
+  destrutiva?: boolean;
+  executar: (args: any, ctx: Contexto, numero: string) => Promise<unknown>; // eslint-disable-line @typescript-eslint/no-explicit-any
 };
+
+async function idCliente(ref: string) {
+  const c = await prisma.client.findFirst({
+    where: { OR: [{ id: ref }, { nomeRazaoSocial: { contains: ref, mode: "insensitive" } }] },
+    select: { id: true, nomeRazaoSocial: true },
+  });
+  if (!c) throw new ErroFerramenta(`Cliente "${ref}" não encontrado no CRM. Use clientes_buscar.`);
+  return c;
+}
 
 const CATEGORIA: Record<string, string> = { PAUSAR: "CAMPANHA", ATIVAR: "CAMPANHA", ORCAMENTO: "ORCAMENTO", NEGATIVAR: "TERMOS" };
 
@@ -83,11 +97,7 @@ const EXTRAS: Extra[] = [
       acao: acaoSchema,
     }),
     async executar(a, ctx) {
-      const cliente = await prisma.client.findFirst({
-        where: { OR: [{ id: a.cliente }, { nomeRazaoSocial: { contains: a.cliente, mode: "insensitive" } }] },
-        select: { id: true, nomeRazaoSocial: true },
-      });
-      if (!cliente) throw new ErroFerramenta(`Cliente "${a.cliente}" não encontrado no CRM. Use clientes_buscar.`);
+      const cliente = await idCliente(a.cliente);
       const s = await prisma.gestorSugestao.create({
         data: {
           clientId: cliente.id,
@@ -114,6 +124,70 @@ const EXTRAS: Extra[] = [
       };
     },
   },
+  // ===================== CRIATIVOS =====================
+  {
+    nome: "criativos_listar",
+    descricao:
+      "Lista pedidos de criativo (agente Criativos): status, cliente, formato e peças. Padrão: os que esperam aprovação (PARA_APROVAR).",
+    entrada: z.object({
+      status: z.enum(["PEDIDO", "GERANDO", "PARA_APROVAR", "AJUSTE", "APROVADO", "PUBLICADO", "REPROVADO", "ERRO", "CANCELADO", "TODOS"]).default("PARA_APROVAR"),
+      cliente: z.string().optional(),
+    }),
+    async executar(a) {
+      const cliente = a.cliente ? await idCliente(a.cliente) : null;
+      const lista = await prisma.pedidoCriativo.findMany({
+        where: { ...(a.status !== "TODOS" ? { status: a.status } : {}), ...(cliente ? { clientId: cliente.id } : {}) },
+        orderBy: { criadoEm: "desc" },
+        take: 20,
+        select: { id: true, status: true, formato: true, quantidade: true, conceito: true, entregas: true, criadoEm: true, entregueEm: true, client: { select: { nomeRazaoSocial: true } } },
+      });
+      return lista.map((p) => ({
+        pedido_id: p.id,
+        cliente: p.client.nomeRazaoSocial,
+        status: ROTULO_STATUS_CRIATIVO[p.status],
+        formato: p.formato,
+        quantidade: p.quantidade,
+        conceito: p.conceito,
+        pecas: ((Array.isArray(p.entregas) ? p.entregas : []) as { id: string; nome: string; tipo: string }[]).map((e, i) => ({ numero: i + 1, id: e.id, nome: e.nome, tipo: e.tipo })),
+        pedido_em: p.criadoEm.toISOString().slice(0, 10),
+      }));
+    },
+  },
+  {
+    nome: "criativo_enviar",
+    descricao:
+      "Manda no WhatsApp do dono as peças de um pedido de criativo (imagem/vídeo com gancho, título e texto na legenda) para ele validar. Depois pergunte o que ele achou.",
+    entrada: z.object({ pedido_id: z.string(), pecas: z.array(z.string()).max(12).optional().describe("ids das peças; vazio = todas") }),
+    async executar(a, _ctx, numero) {
+      return await enviarPecas(numero, a.pedido_id, a.pecas);
+    },
+  },
+  {
+    nome: "criativo_decidir",
+    titulo: "Decidir criativo",
+    descricao:
+      "Registra a decisão do dono sobre um pedido em PARA_APROVAR: APROVAR (todas ou só as peças em `aprovadas`, que sobem PAUSADAS no NoBreakAds), AJUSTE (com `nota` do que mudar; volta para a fila) ou REPROVAR. O CRM pede o SIM do dono antes.",
+    entrada: z.object({ pedido_id: z.string() }).merge(decisaoSchema),
+    destrutiva: true,
+    async executar(a, ctx) {
+      const { pedido_id, ...d } = a;
+      return await decidirCriativo(pedido_id, d, ctx.userNome);
+    },
+  },
+  {
+    nome: "criativo_pedir",
+    titulo: "Pedir criativo",
+    descricao:
+      "Pede criativos novos ao agente Criativos para um cliente (gasta créditos do Kairogen; o CRM pede o SIM do dono antes). Formato IMAGEM, VIDEO ou CARROSSEL; quantidade 1 a 6.",
+    entrada: z.object({ cliente: z.string() }).merge(pedidoSchema),
+    destrutiva: true,
+    async executar(a, ctx) {
+      const { cliente, ...d } = a;
+      const c = await idCliente(cliente);
+      const p = await pedirCriativo(c.id, d, { origem: "MANUAL", userId: ctx.userId });
+      return { ok: true, pedido_id: p.id, cliente: c.nomeRazaoSocial, resultado: `Pedido na fila do agente Criativos (${d.quantidade} ${d.formato.toLowerCase()}).` };
+    },
+  },
 ];
 
 function esquema(z: z.ZodTypeAny): Record<string, unknown> {
@@ -136,15 +210,16 @@ export function definicoes(): DefFerramenta[] {
 // Precisa do "SIM <código>" do dono antes de rodar.
 export function exigeConfirmacao(nome: string, args: unknown): boolean {
   const f = FERRAMENTAS.find((x) => x.nome === nome);
+  const e = EXTRAS.find((x) => x.nome === nome);
   const a = (args ?? {}) as Record<string, unknown>;
-  return a.confirmar === true || Boolean(f?.destrutiva);
+  return a.confirmar === true || Boolean(f?.destrutiva) || Boolean(e?.destrutiva);
 }
 
 export function tituloFerramenta(nome: string): string {
-  return FERRAMENTAS.find((x) => x.nome === nome)?.titulo ?? nome;
+  return FERRAMENTAS.find((x) => x.nome === nome)?.titulo ?? EXTRAS.find((x) => x.nome === nome)?.titulo ?? nome;
 }
 
-export async function executarFerramenta(nome: string, args: unknown, ctx: Contexto): Promise<string> {
+export async function executarFerramenta(nome: string, args: unknown, ctx: Contexto, numero = ""): Promise<string> {
   const extra = EXTRAS.find((x) => x.nome === nome);
   let r: unknown;
   if (extra) {
@@ -153,7 +228,12 @@ export async function executarFerramenta(nome: string, args: unknown, ctx: Conte
       throw new ErroFerramenta(
         `Parâmetros inválidos: ${p.error.errors.map((e) => `${e.path.join(".") || "entrada"}: ${e.message}`).join("; ")}`
       );
-    r = await extra.executar(p.data, ctx);
+    try {
+      r = await extra.executar(p.data, ctx, numero);
+    } catch (e) {
+      if (e instanceof ErroCriativo) throw new ErroFerramenta(e.message);
+      throw e;
+    }
   } else {
     r = await chamarFerramenta(nome, args, ctx);
   }

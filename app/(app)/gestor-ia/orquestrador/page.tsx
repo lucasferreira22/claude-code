@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { formatDateTime } from "@/lib/labels";
 import { statusConfigWhatsapp } from "@/lib/whatsapp-cloud";
 import { configOrquestrador } from "@/lib/orquestrador/agente";
-import { modeloOrquestrador } from "@/lib/orquestrador/ia";
+import { modeloOrquestrador, modeloTranscricao } from "@/lib/orquestrador/ia";
 import {
   salvarOrquestradorAction,
   testarClaudeAction,
@@ -17,11 +17,15 @@ const ROTULO_STATUS: Record<string, [string, string]> = {
   PROCESSANDO: ["Pensando", "badge-warning"],
   RESPONDIDA: ["Respondida", "badge-success"],
   IGNORADA: ["Ignorada", "badge"],
+  AGRUPADA: ["Junto da próxima", "badge"],
+  AGUARDANDO_JANELA: ["Esperando você escrever", "badge-warning"],
   ERRO: ["Erro", "badge-danger"],
   ENVIADA: ["Enviada", "badge"],
   ENTREGUE: ["Entregue", "badge-success"],
   LIDA: ["Lida", "badge-success"],
 };
+
+const ROTULO_TIPO: Record<string, string> = { image: "🖼️ imagem", audio: "🎤 áudio", document: "📄 PDF", video: "🎬 vídeo", sticker: "figurinha", template: "modelo" };
 
 const ROTULO_ACAO: Record<string, [string, string]> = {
   PENDENTE: ["Esperando SIM", "badge-warning"],
@@ -63,8 +67,8 @@ export default async function OrquestradorPage({ searchParams }: { searchParams:
       <div>
         <h1 className="text-2xl font-bold">Orquestrador no WhatsApp</h1>
         <p className="max-w-3xl text-sm text-text-secondary">
-          Converse com o Orquestrador pelo número da API oficial do WhatsApp. Ele usa as mesmas ferramentas do CRM e consulta o
-          NoBreakAds ao vivo. Só responde aos números cadastrados abaixo. Ação irreversível (excluir, mudar campanha, aprovar
+          Converse com o Orquestrador pelo número da API oficial do WhatsApp, por texto, áudio, imagem ou PDF. Ele usa as mesmas
+          ferramentas do CRM, consulta o NoBreakAds ao vivo e manda os criativos prontos para você validar. Só responde aos números cadastrados abaixo. Ação irreversível (excluir, mudar campanha, aprovar
           playbook) só roda quando você responde <strong>SIM</strong> com o código que ele mandar.
         </p>
       </div>
@@ -130,13 +134,15 @@ export default async function OrquestradorPage({ searchParams }: { searchParams:
           </div>
           <p className="text-xs text-text-muted">
             Número de teste da Meta: ele só começa conversa com modelo aprovado (hello_world). Texto livre só vale até 24 h depois
-            da sua última mensagem.
+            da sua última mensagem. Fora disso, o aviso de criativos prontos fica guardado, ele manda o hello_world para chamar
+            você e entrega o aviso assim que você responder.
           </p>
         </div>
         <div className="space-y-2">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-text-secondary">Cérebro (Claude)</h2>
           <p>
             Modelo: <strong>{modeloOrquestrador()}</strong>, pelo AI Gateway da Vercel (pago por uso na sua conta da Vercel).
+            Áudio: <strong>{modeloTranscricao()}</strong>.
           </p>
           <p className="text-text-secondary">
             Este mês: {uso._count._all} mensagem(ns) recebida(s) ·{" "}
@@ -188,6 +194,7 @@ export default async function OrquestradorPage({ searchParams }: { searchParams:
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-semibold">{m.direcao === "ENTRADA" ? `De ${m.numero}` : "Orquestrador"}</span>
                     <span className={cls}>{rot}</span>
+                    {ROTULO_TIPO[m.tipo] && <span className="text-xs text-text-secondary">{ROTULO_TIPO[m.tipo]}</span>}
                     <span className="text-xs text-text-muted">{formatDateTime(m.criadoEm)}</span>
                   </div>
                   <p className="whitespace-pre-wrap break-words">{m.texto.length > 600 ? `${m.texto.slice(0, 600)}…` : m.texto}</p>

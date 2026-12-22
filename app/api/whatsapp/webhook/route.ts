@@ -60,8 +60,10 @@ export async function POST(req: Request) {
           wamid: m.wamid,
           direcao: "ENTRADA",
           numero: m.de,
-          tipo: m.tipo === "text" || m.texto ? "text" : "outro",
+          // text (inclui botões), image, audio, document, video, sticker ou outro
+          tipo: m.midia ? m.midia.tipo : m.texto ? "text" : "outro",
           texto: (m.texto ?? `[${m.tipo}]`).slice(0, 8000),
+          anexos: m.midia ? { midia: m.midia } : undefined,
           // Número de fora (ou Orquestrador desligado): só registra, não responde.
           status: autorizado ? "RECEBIDA" : "IGNORADA",
           erro: autorizado ? null : cfg.ativo ? "número não autorizado" : "Orquestrador desligado",
