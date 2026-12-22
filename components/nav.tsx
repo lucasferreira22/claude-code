@@ -28,6 +28,9 @@ const I = {
     <path d="M12 3v2M12 19v2M5 12H3M21 12h-2M7.8 7.8 6.4 6.4M17.6 17.6l-1.4-1.4M7.8 16.2l-1.4 1.4M17.6 6.4l-1.4 1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z" />
   ),
   campanhas: <path d="M3 20h18M6 16v-4M11 16V8M16 16v-6M20 16V5" />,
+  whatsapp: (
+    <path d="M4 20l1.3-3.9A8 8 0 1 1 8 18.8L4 20ZM9 9.5c0 3 2.5 5.5 5.5 5.5l1-1.3-2-1-1 .8a3.5 3.5 0 0 1-2-2l.8-1-1-2L9 9.5Z" />
+  ),
   producao: (
     <path d="M4 5h16v14H4zM4 15l4-4 4 4 3-3 5 5M15.5 9.5h.01" />
   ),
@@ -82,6 +85,13 @@ function montarMenu(categorias: { id: string; nome: string }[]): Secao[] {
       titulo: "Gestor IA",
       entradas: [
         { tipo: "link", href: "/gestor-ia/agentes", label: "Agentes", icone: I.gestor, ativo: comeca("/gestor-ia/agentes") },
+        {
+          tipo: "link",
+          href: "/gestor-ia/orquestrador",
+          label: "Orquestrador no WhatsApp",
+          icone: I.whatsapp,
+          ativo: comeca("/gestor-ia/orquestrador"),
+        },
         {
           tipo: "grupo",
           id: "ia-campanhas",

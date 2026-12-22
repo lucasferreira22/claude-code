@@ -716,34 +716,84 @@ model MonitorExecucao {
 
 // Perfil único da agência (marca dos documentos). id fixo "agencia".
 model PerfilAgencia {
-  id                   String   @id @default("agencia")
-  nome                 String
-  corPrimaria          String   @default("#0066FF")
-  corSecundaria        String   @default("#0B0E1A")
-  fonte                String   @default("Inter")
-  site                 String?
-  email                String?
-  whatsapp             String?
-  instagram            String?
-  responsavelNome      String?
-  responsavelCargo     String?
-  cnpj                 String?
-  cidadeUf             String?
-  logo                 Bytes?
-  logoTipo             String?
+  id                    String   @id @default("agencia")
+  nome                  String
+  corPrimaria           String   @default("#0066FF")
+  corSecundaria         String   @default("#0B0E1A")
+  fonte                 String   @default("Inter")
+  site                  String?
+  email                 String?
+  whatsapp              String?
+  instagram             String?
+  responsavelNome       String?
+  responsavelCargo      String?
+  cnpj                  String?
+  cidadeUf              String?
+  logo                  Bytes?
+  logoTipo              String?
   // Pasta "Clientes" no Drive, onde ficam as pastas de cada cliente.
-  pastaClientesDriveId String?
+  pastaClientesDriveId  String?
   // Agente Criativos: teto de créditos do Kairogen por mês e se o Gestor IA
   // e o Monitor podem pedir criativos sozinhos.
-  criativosTetoMensal  Int      @default(200)
-  criativosAutomaticos Boolean  @default(true)
+  criativosTetoMensal   Int      @default(200)
+  criativosAutomaticos  Boolean  @default(true)
   // Monitor diário: avisa os alertas novos do dia num grupo interno do
   // WhatsApp (pelo NoBreakAds). Grupo achado pelo nome.
-  monitorWhatsapp      Boolean  @default(true)
-  monitorWhatsappGrupo String   @default("Verificação de Saldo")
-  atualizadoEm         DateTime @updatedAt
+  monitorWhatsapp       Boolean  @default(true)
+  monitorWhatsappGrupo  String   @default("Verificação de Saldo")
+  // Orquestrador no WhatsApp (API oficial da Meta): ligado/desligado, números
+  // que ele obedece (só dígitos, separados por vírgula), usuário do CRM em
+  // nome de quem ele age e quantas mensagens responde por dia (teto de custo).
+  orquestradorAtivo     Boolean  @default(false)
+  orquestradorNumeros   String   @default("")
+  orquestradorUsuarioId String?
+  orquestradorLimiteDia Int      @default(60)
+  atualizadoEm          DateTime @updatedAt
 
   @@map("perfil_agencia")
+}
+
+// Conversa do Orquestrador no WhatsApp (API oficial). Cada mensagem recebida
+// ou enviada vira uma linha; o id da Meta (wamid) evita processar duas vezes.
+model OrquestradorMensagem {
+  id            String   @id @default(cuid())
+  wamid         String?  @unique
+  direcao       String // ENTRADA | SAIDA
+  numero        String
+  tipo          String   @default("text") // text | template | outro
+  texto         String
+  // ENTRADA: RECEBIDA | PROCESSANDO | RESPONDIDA | IGNORADA | ERRO
+  // SAIDA: ENVIADA | ENTREGUE | LIDA | ERRO
+  status        String
+  erro          String?
+  ferramentas   Json? // nomes das ferramentas usadas na resposta
+  tokensEntrada Int?
+  tokensSaida   Int?
+  tokensCache   Int?
+  criadoEm      DateTime @default(now())
+
+  @@index([numero, criadoEm])
+  @@index([criadoEm])
+  @@map("orquestrador_mensagens")
+}
+
+// Ação irreversível pedida pelo WhatsApp: só roda quando o dono responde
+// "SIM <código>". Quem executa é o CRM, não a IA.
+model OrquestradorAcao {
+  id          String    @id @default(cuid())
+  codigo      String
+  numero      String
+  ferramenta  String
+  argumentos  Json
+  resumo      String
+  status      String    @default("PENDENTE") // PENDENTE | EXECUTADA | CANCELADA | EXPIRADA | ERRO
+  resultado   String?
+  expiraEm    DateTime
+  resolvidoEm DateTime?
+  criadoEm    DateTime  @default(now())
+
+  @@index([numero, status])
+  @@map("orquestrador_acoes")
 }
 
 enum TipoDocumento {
