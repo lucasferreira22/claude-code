@@ -424,6 +424,9 @@ export function AgentesOrbita({ dados }: { dados: StatusEquipe }) {
               <p className="text-sm text-text-secondary">
                 O CRM coordena a equipe: guarda tudo o que cada agente faz e manda para você só o que precisa de decisão.
               </p>
+              <Link href="/gestor-ia/orquestrador" className="mt-1 inline-block text-sm font-medium text-accent-primary hover:underline">
+                Conversar com ele no WhatsApp →
+              </Link>
             </div>
             <div className="grid grid-cols-2 gap-3">
               <Numero rotulo="Agentes ativos" valor={String(dados.orquestrador.ativos)} />

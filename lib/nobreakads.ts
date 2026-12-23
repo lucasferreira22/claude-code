@@ -153,6 +153,23 @@ export class SessaoMcp {
     return nomes;
   }
 
+  // Descrição e parâmetros de algumas tools (o Orquestrador consulta antes de
+  // chamar uma tool do NoBreakAds que ainda não conhece).
+  async definicoes(nomes: string[]): Promise<{ name: string; description?: string; inputSchema?: unknown }[]> {
+    const out: { name: string; description?: string; inputSchema?: unknown }[] = [];
+    let cursor: string | undefined;
+    let voltas = 0;
+    do {
+      const r = (await this.rpc("tools/list", cursor ? { cursor } : {})) as {
+        tools?: { name: string; description?: string; inputSchema?: unknown }[];
+        nextCursor?: string;
+      };
+      for (const t of r?.tools ?? []) if (nomes.includes(t.name)) out.push(t);
+      cursor = r?.nextCursor;
+    } while (cursor && out.length < nomes.length && ++voltas < 50);
+    return out;
+  }
+
   // Chama uma tool e devolve o conteúdo de texto já convertido de JSON quando
   // possível. Erro da tool (isError) vira exceção com a mensagem dela.
   async chamar<T = unknown>(nome: string, args: object, timeoutMs?: number): Promise<T> {
