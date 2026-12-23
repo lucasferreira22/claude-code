@@ -6,7 +6,7 @@ import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { configOrquestrador, responder } from "@/lib/orquestrador/agente";
 import { chamarModelo, credencialGateway, modeloOrquestrador } from "@/lib/orquestrador/ia";
-import { enviarModelo, foraDaJanela, listaNumeros } from "@/lib/whatsapp-cloud";
+import { enviarModelo, foraDaJanela, inscreverContaNoApp, listaNumeros } from "@/lib/whatsapp-cloud";
 
 const CAMINHO = "/gestor-ia/orquestrador";
 const volta = (msg: string) => redirect(`${CAMINHO}?msg=${encodeURIComponent(msg)}`);
@@ -100,6 +100,22 @@ export async function testarClaudeAction() {
     msg = `Claude respondeu (${modeloOrquestrador()}): "${t.slice(0, 40)}".`;
   } catch (e) {
     msg = `Falha ao falar com o Claude: ${e instanceof Error ? e.message : String(e)}`;
+  }
+  volta(msg);
+}
+
+// Inscreve a conta do WhatsApp no app (sem isso a Meta não entrega as
+// mensagens recebidas ao webhook, mesmo com o webhook verificado).
+export async function inscreverContaAction() {
+  await usuario();
+  let msg: string;
+  try {
+    const apps = await inscreverContaNoApp();
+    msg = apps.length
+      ? `Conta do WhatsApp inscrita. Apps que recebem as mensagens: ${apps.join(", ")}. Mande uma mensagem de novo.`
+      : "A Meta aceitou a inscrição, mas não listou nenhum app. Confira o token e o WHATSAPP_WABA_ID.";
+  } catch (e) {
+    msg = `A Meta recusou a inscrição: ${e instanceof Error ? e.message : String(e)}`;
   }
   volta(msg);
 }

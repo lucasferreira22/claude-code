@@ -4,6 +4,7 @@ import { statusConfigWhatsapp } from "@/lib/whatsapp-cloud";
 import { configOrquestrador } from "@/lib/orquestrador/agente";
 import { modeloOrquestrador, modeloTranscricao } from "@/lib/orquestrador/ia";
 import {
+  inscreverContaAction,
   salvarOrquestradorAction,
   testarClaudeAction,
   testarTextoAction,
@@ -131,7 +132,16 @@ export default async function OrquestradorPage({ searchParams }: { searchParams:
                 Enviar texto de teste
               </button>
             </form>
+            <form action={inscreverContaAction}>
+              <button type="submit" className="btn-secondary" disabled={!env.token || !env.wabaId}>
+                Inscrever conta no app
+              </button>
+            </form>
           </div>
+          <p className="text-xs text-text-muted">
+            Suas mensagens não aparecem em Conversa recente? Clique em <strong>Inscrever conta no app</strong>: a conta do WhatsApp
+            precisa estar inscrita no app para a Meta entregar as mensagens recebidas (o app também precisa estar publicado).
+          </p>
           <p className="text-xs text-text-muted">
             Número de teste da Meta: ele só começa conversa com modelo aprovado (hello_world). Texto livre só vale até 24 h depois
             da sua última mensagem. Fora disso, o aviso de criativos prontos fica guardado, ele manda o hello_world para chamar
