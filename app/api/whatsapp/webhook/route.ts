@@ -26,8 +26,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ erro: "webhook sem chave secreta configurada" }, { status: 503 });
   }
   const bruto = await req.text();
-  if (!assinaturaValida(bruto, req.headers.get("x-hub-signature-256")))
+  if (!assinaturaValida(bruto, req.headers.get("x-hub-signature-256"))) {
+    // Diagnóstico: quase sempre é o WHATSAPP_APP_SECRET diferente da chave do app.
+    console.warn(
+      `[whatsapp] evento recusado: assinatura inválida (cabeçalho ${req.headers.get("x-hub-signature-256") ? "presente" : "ausente"}). Confira o WHATSAPP_APP_SECRET.`
+    );
     return NextResponse.json({ erro: "assinatura inválida" }, { status: 401 });
+  }
 
   let corpo: unknown;
   try {
@@ -37,6 +42,7 @@ export async function POST(req: Request) {
   }
   const { mensagens, status } = lerWebhook(corpo);
   const meuNumeroId = process.env.WHATSAPP_PHONE_NUMBER_ID;
+  console.log(`[whatsapp] evento da Meta ok: ${mensagens.length} mensagem(ns), ${status.length} status`);
 
   // Status das mensagens enviadas (entregue, lida, falhou).
   for (const s of status) {
@@ -52,7 +58,10 @@ export async function POST(req: Request) {
   const cfg = await configOrquestrador();
   const novas: string[] = [];
   for (const m of mensagens) {
-    if (meuNumeroId && m.numeroId && m.numeroId !== meuNumeroId) continue;
+    if (meuNumeroId && m.numeroId && m.numeroId !== meuNumeroId) {
+      console.warn(`[whatsapp] mensagem para outro número (phone_number_id ${m.numeroId}); ignorada`);
+      continue;
+    }
     const autorizado = cfg.ativo && numeroAutorizado(m.de, cfg.numeros);
     try {
       const linha = await prisma.orquestradorMensagem.create({

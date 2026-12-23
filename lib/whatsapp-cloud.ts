@@ -351,6 +351,22 @@ export async function enviarBotoes(para: string, texto: string, botoes: { id: st
   return r.wamid;
 }
 
+// A conta do WhatsApp (WABA) precisa estar inscrita no app para a Meta
+// mandar as mensagens recebidas ao webhook. Às vezes isso não vem feito.
+export async function inscreverContaNoApp(): Promise<string[]> {
+  const token = process.env.WHATSAPP_TOKEN;
+  const waba = process.env.WHATSAPP_WABA_ID;
+  if (!token || !waba) throw new ErroWhatsapp("WhatsApp não configurado (WHATSAPP_TOKEN e WHATSAPP_WABA_ID).");
+  const url = `${BASE()}/${VERSAO()}/${encodeURIComponent(waba)}/subscribed_apps`;
+  const cab = { Authorization: `Bearer ${token}` };
+  const post = await fetch(url, { method: "POST", headers: cab, cache: "no-store", signal: AbortSignal.timeout(15_000) });
+  const jp = (await post.json().catch(() => ({}))) as { success?: boolean; error?: { message?: string; code?: number } };
+  if (!post.ok || jp.error) throw new ErroWhatsapp(`Meta ${post.status}: ${jp.error?.message ?? "falha ao inscrever a conta"}`, jp.error?.code);
+  const get = await fetch(url, { headers: cab, cache: "no-store", signal: AbortSignal.timeout(15_000) });
+  const jg = (await get.json().catch(() => ({}))) as { data?: { whatsapp_business_api_data?: { name?: string; id?: string } }[] };
+  return (jg.data ?? []).map((a) => a.whatsapp_business_api_data?.name ?? a.whatsapp_business_api_data?.id ?? "app");
+}
+
 // Erro 131047: passou das 24 horas desde a última mensagem do dono.
 export function foraDaJanela(e: unknown): boolean {
   return e instanceof ErroWhatsapp && (e.codigo === 131047 || /131047|re-engagement|24 hours/i.test(e.message));
